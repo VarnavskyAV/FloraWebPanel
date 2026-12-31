@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { AllohaPage } from './pages/AllohaPage';
 import { AuthProvider } from './auth/AuthContext';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { AppLayout } from './components/AppLayout';
@@ -27,6 +28,7 @@ export const App = () => (
           <Route path="films" element={<FilmsPage />} />
           <Route path="films/import" element={<FilmImportPage />} />
           <Route path="kinopoisk" element={<KinopoiskPage />} />
+          <Route path="alloha" element={<AllohaPage />} />
           <Route path="films/:id" element={<FilmDetailPage />} />
           <Route path="collections" element={<CollectionsPage />} />
           <Route path="users" element={<UsersPage />} />

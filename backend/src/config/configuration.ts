@@ -68,6 +68,11 @@ export default () => {
       kinopoiskApiBaseUrl: (process.env.KINOPOISK_API_BASE_URL ?? 'https://kinopoiskapiunofficial.tech').replace(/\/+$/, ''),
       kinopoiskApiTimeoutMs: toInt(process.env.KINOPOISK_API_TIMEOUT_MS, 10_000),
     },
+    alloha: {
+      // Токен хранится в БД (alloha_settings) и вводится в админке.
+      baseUrl: (process.env.ALLOHA_API_BASE_URL ?? 'https://api.alloha.tv').replace(/\/+$/, ''),
+      timeoutMs: toInt(process.env.ALLOHA_API_TIMEOUT_MS, 10_000),
+    },
     imageProxy: {
       // Публичный origin, который подставляется вместо kinopoiskapiunofficial.tech / avatars.mds.yandex.net.
       // Админ может переопределить его в kinopoisk_settings.image_proxy_base_url.

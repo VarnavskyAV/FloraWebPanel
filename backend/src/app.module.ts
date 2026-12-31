@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
+import { AllohaModule } from './alloha/alloha.module';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import configuration from './config/configuration';
@@ -53,6 +54,7 @@ import { UsersModule } from './users/users.module';
     SyncModule,
     FilmsModule,
     KinopoiskModule,
+    AllohaModule,
     FilmSubmissionsModule,
     CollectionsModule,
     StorageModule,

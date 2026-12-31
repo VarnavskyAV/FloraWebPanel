@@ -12,6 +12,7 @@ import {
   SafetyCertificateOutlined,
   SettingOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import { App, Avatar, Button, Layout, Menu, Tag, Tooltip, type MenuProps } from 'antd';
@@ -27,6 +28,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/films': 'Фильмы',
   '/films/import': 'Импорт фильмов',
   '/kinopoisk': 'Kinopoisk',
+  '/alloha': 'Alloha',
   '/collections': 'Подборки',
   '/users': 'Пользователи',
   '/devices': 'Устройства и сопряжение',
@@ -61,6 +63,7 @@ export const AppLayout = () => {
           { key: '/films', icon: <VideoCameraOutlined />, label: 'Фильмы' },
           { key: '/films/import', icon: <CloudUploadOutlined />, label: 'Импорт фильмов' },
           { key: '/kinopoisk', icon: <CloudDownloadOutlined />, label: 'Kinopoisk' },
+          { key: '/alloha', icon: <ThunderboltOutlined />, label: 'Alloha' },
           { key: '/collections', icon: <AppstoreOutlined />, label: 'Подборки' },
           { key: '/moderation', icon: <SafetyCertificateOutlined />, label: 'Модерация' },
         ],

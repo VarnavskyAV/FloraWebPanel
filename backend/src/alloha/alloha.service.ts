@@ -1,0 +1,332 @@
+import {
+  BadGatewayException,
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { AllohaQueueStatus, Prisma } from '@prisma/client';
+import { AuditActor, AuditService } from '../audit/audit.service';
+import { pageArgs, pageResult } from '../common/pagination';
+import { FilmImportService, ImportResult } from '../films/film-import.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { AllohaApiClient } from './alloha-api.client';
+import { AllohaQueueWorker } from './alloha-queue.worker';
+import {
+  ALLOHA_SOURCE_VERSION,
+  MAX_ALLOHA_ENQUEUE_PAGES,
+  isAllohaListType,
+  type AllohaListType,
+} from './alloha.constants';
+import { normalizeAllohaFilm } from './alloha.normalizer';
+import { AllohaSettingsService } from './alloha-settings.service';
+import {
+  ALLOHA_QUEUE_STATUSES,
+  AllohaQueueQueryDto,
+  ApiAllohaQueueStatus,
+  EnqueueAllohaPagesDto,
+} from './dto/alloha-queue.dto';
+
+const QUEUE_ITEM_INCLUDE = {
+  requester: { select: { id: true, email: true, nickname: true } },
+} satisfies Prisma.AllohaPageJobInclude;
+
+type QueueItemWithRelations = Prisma.AllohaPageJobGetPayload<{ include: typeof QUEUE_ITEM_INCLUDE }>;
+
+@Injectable()
+export class AllohaService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: AllohaSettingsService,
+    private readonly alloha: AllohaApiClient,
+    private readonly imports: FilmImportService,
+    private readonly audit: AuditService,
+    private readonly worker: AllohaQueueWorker,
+  ) {}
+
+  /**
+   * Ручной режим: запросить фильм у Alloha по kinopoiskId, привести к эталонному JSON
+   * Кинопоиска и импортировать через общий FilmImportService.
+   */
+  async fetchManual(
+    kinopoiskId: bigint,
+    opts: { dryRun: boolean; actor: AuditActor; ip?: string },
+  ): Promise<ImportResult> {
+    const config = await this.settings.getEffective();
+    if (!config.token) {
+      throw new ServiceUnavailableException({
+        statusCode: 503,
+        message: 'Токен Alloha не задан. Укажите его в настройках на странице Alloha.',
+        error: 'alloha_token_missing',
+      });
+    }
+
+    const raw = await this.alloha.fetchFilm(config.token, kinopoiskId);
+    const payload = normalizeAllohaFilm(raw);
+    if (!payload) {
+      throw new BadGatewayException('Alloha вернул фильм без корректного kinopoiskId');
+    }
+
+    const result = await this.imports.importMany(payload, {
+      actor: opts.actor,
+      ip: opts.ip,
+      dryRun: opts.dryRun,
+      sourceVersionOverride: ALLOHA_SOURCE_VERSION,
+    });
+
+    if (!opts.dryRun) {
+      const item = result.items[0];
+      await this.audit.record({
+        actor: opts.actor,
+        action: 'alloha.fetch',
+        entityType: 'film',
+        entityId: item?.filmId ?? null,
+        metadata: { kinopoiskId: Number(kinopoiskId), action: item?.action ?? 'failed' },
+        ip: opts.ip,
+      });
+    }
+    return result;
+  }
+
+  /** Поставить страницы списка Alloha в очередь на импорт. */
+  async enqueuePages(dto: EnqueueAllohaPagesDto, actor: AuditActor, ip?: string) {
+    const list: AllohaListType = dto.list ?? 'movie';
+    if (!isAllohaListType(list)) throw new BadRequestException('Unknown Alloha list type');
+
+    const pages = new Set<number>();
+    for (const value of dto.pages ?? []) pages.add(value);
+
+    if (dto.from !== undefined || dto.to !== undefined) {
+      if (dto.from === undefined || dto.to === undefined) {
+        throw new BadRequestException('Both "from" and "to" must be provided for a range');
+      }
+      if (dto.from > dto.to) throw new BadRequestException('"from" must be less than or equal to "to"');
+      if (dto.to - dto.from + 1 > MAX_ALLOHA_ENQUEUE_PAGES) {
+        throw new BadRequestException(
+          `A range must not contain more than ${MAX_ALLOHA_ENQUEUE_PAGES} pages`,
+        );
+      }
+      for (let page = dto.from; page <= dto.to; page += 1) pages.add(page);
+    }
+
+    if (pages.size === 0) {
+      throw new BadRequestException('Pass a non-empty pages array or a from/to range');
+    }
+    if (pages.size > MAX_ALLOHA_ENQUEUE_PAGES) {
+      throw new BadRequestException(`At most ${MAX_ALLOHA_ENQUEUE_PAGES} pages can be enqueued at once`);
+    }
+
+    const values = Array.from(pages).sort((left, right) => left - right);
+    const existing = await this.prisma.allohaPageJob.findMany({
+      where: { listType: list, page: { in: values } },
+      select: { id: true, page: true, status: true },
+    });
+    const existingByPage = new Map(existing.map((row) => [row.page, row]));
+    const refetch = dto.refetch === true;
+    const now = new Date();
+
+    const toCreate: Prisma.AllohaPageJobCreateManyInput[] = [];
+    const toResetIds: string[] = [];
+    for (const page of values) {
+      const current = existingByPage.get(page);
+      if (!current) {
+        toCreate.push({
+          listType: list,
+          page,
+          status: AllohaQueueStatus.PENDING,
+          autoGenerated: false,
+          requestedBy: actor.id,
+          nextAttemptAt: now,
+        });
+        continue;
+      }
+      if (current.status === AllohaQueueStatus.PROCESSING || !refetch) continue;
+      toResetIds.push(current.id);
+    }
+
+    let enqueued = 0;
+    if (toCreate.length > 0) {
+      const created = await this.prisma.allohaPageJob.createMany({
+        data: toCreate,
+        skipDuplicates: true,
+      });
+      enqueued += created.count;
+    }
+    if (toResetIds.length > 0) {
+      const reset = await this.prisma.allohaPageJob.updateMany({
+        where: { id: { in: toResetIds }, status: { not: AllohaQueueStatus.PROCESSING } },
+        data: {
+          status: AllohaQueueStatus.PENDING,
+          autoGenerated: false,
+          attempts: 0,
+          lastError: null,
+          requestedBy: actor.id,
+          nextAttemptAt: now,
+          startedAt: null,
+          finishedAt: null,
+          fetchedCount: 0,
+          createdCount: 0,
+          updatedCount: 0,
+          unchangedCount: 0,
+          failedCount: 0,
+          skippedCount: 0,
+          nextPage: null,
+          prevPage: null,
+          endOfList: false,
+        },
+      });
+      enqueued += reset.count;
+    }
+
+    const skipped = values.length - enqueued;
+    const result = { list, requested: values.length, enqueued, skipped, refetch };
+    if (enqueued > 0) {
+      await this.audit.record({
+        actor,
+        action: 'alloha.queue.enqueue',
+        entityType: 'alloha_page_queue',
+        metadata: result,
+        ip,
+      });
+    }
+
+    // Обработка не ждёт авто-режима: ручная постановка страниц запускает воркер сразу.
+    this.worker.wake();
+    return result;
+  }
+
+  async listQueue(query: AllohaQueueQueryDto) {
+    const { skip, take, page, limit } = pageArgs(query);
+    const where: Prisma.AllohaPageJobWhereInput = {
+      ...(query.status ? { status: this.statusFromApi(query.status) } : {}),
+      ...(query.list ? { listType: query.list } : {}),
+      ...(query.pageNumber !== undefined ? { page: query.pageNumber } : {}),
+    };
+    const [rows, total, pending, processing, done, failed] = await Promise.all([
+      this.prisma.allohaPageJob.findMany({
+        where,
+        include: QUEUE_ITEM_INCLUDE,
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip,
+        take,
+      }),
+      this.prisma.allohaPageJob.count({ where }),
+      this.prisma.allohaPageJob.count({ where: { status: AllohaQueueStatus.PENDING } }),
+      this.prisma.allohaPageJob.count({ where: { status: AllohaQueueStatus.PROCESSING } }),
+      this.prisma.allohaPageJob.count({ where: { status: AllohaQueueStatus.DONE } }),
+      this.prisma.allohaPageJob.count({ where: { status: AllohaQueueStatus.FAILED } }),
+    ]);
+
+    return {
+      ...pageResult(rows.map((row) => this.toQueueItem(row)), total, page, limit),
+      counts: { pending, processing, done, failed },
+    };
+  }
+
+  async retry(id: string, actor: AuditActor, ip?: string) {
+    const item = await this.prisma.allohaPageJob.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Alloha queue item not found');
+    if (item.status === AllohaQueueStatus.PROCESSING) {
+      throw new BadRequestException('Queue item is being processed right now');
+    }
+    await this.prisma.allohaPageJob.update({
+      where: { id },
+      data: {
+        status: AllohaQueueStatus.PENDING,
+        autoGenerated: false,
+        attempts: 0,
+        lastError: null,
+        nextAttemptAt: new Date(),
+        startedAt: null,
+        finishedAt: null,
+        fetchedCount: 0,
+        createdCount: 0,
+        updatedCount: 0,
+        unchangedCount: 0,
+        failedCount: 0,
+        skippedCount: 0,
+        nextPage: null,
+        prevPage: null,
+        endOfList: false,
+      },
+    });
+    await this.audit.record({
+      actor,
+      action: 'alloha.queue.retry',
+      entityType: 'alloha_page_queue',
+      entityId: id,
+      metadata: { listType: item.listType, page: item.page },
+      ip,
+    });
+    this.worker.wake();
+    return this.getQueueItem(id);
+  }
+
+  async remove(id: string, actor: AuditActor, ip?: string) {
+    const item = await this.prisma.allohaPageJob.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Alloha queue item not found');
+    if (item.status === AllohaQueueStatus.PROCESSING) {
+      throw new BadRequestException('Queue item is being processed right now');
+    }
+    await this.prisma.allohaPageJob.delete({ where: { id } });
+    await this.audit.record({
+      actor,
+      action: 'alloha.queue.remove',
+      entityType: 'alloha_page_queue',
+      entityId: id,
+      metadata: { listType: item.listType, page: item.page },
+      ip,
+    });
+    return { deleted: true };
+  }
+
+  private async getQueueItem(id: string) {
+    const row = await this.prisma.allohaPageJob.findUnique({
+      where: { id },
+      include: QUEUE_ITEM_INCLUDE,
+    });
+    if (!row) throw new NotFoundException('Alloha queue item not found');
+    return this.toQueueItem(row);
+  }
+
+  private toQueueItem(row: QueueItemWithRelations) {
+    return {
+      id: row.id,
+      listType: row.listType,
+      page: row.page,
+      status: this.statusToApi(row.status),
+      autoGenerated: row.autoGenerated,
+      attempts: row.attempts,
+      lastError: row.lastError,
+      counts: {
+        fetched: row.fetchedCount,
+        created: row.createdCount,
+        updated: row.updatedCount,
+        unchanged: row.unchangedCount,
+        failed: row.failedCount,
+        skipped: row.skippedCount,
+      },
+      nextPage: row.nextPage,
+      prevPage: row.prevPage,
+      endOfList: row.endOfList,
+      requestedBy: row.requestedBy,
+      requester: row.requester,
+      nextAttemptAt: row.nextAttemptAt,
+      startedAt: row.startedAt,
+      finishedAt: row.finishedAt,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private statusFromApi(status: ApiAllohaQueueStatus): AllohaQueueStatus {
+    return status.toUpperCase() as AllohaQueueStatus;
+  }
+
+  private statusToApi(status: AllohaQueueStatus): ApiAllohaQueueStatus {
+    if (!ALLOHA_QUEUE_STATUSES.includes(status.toLowerCase() as ApiAllohaQueueStatus)) {
+      throw new Error(`Unknown Alloha queue status: ${status}`);
+    }
+    return status.toLowerCase() as ApiAllohaQueueStatus;
+  }
+}

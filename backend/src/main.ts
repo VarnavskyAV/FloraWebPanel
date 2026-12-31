@@ -111,6 +111,7 @@ async function bootstrap(): Promise<void> {
         .addTag('admin: films', 'Администрирование фильмов')
         .addTag('admin: metrics', 'Метрики и аналитика')
         .addTag('admin: kinopoisk', 'Загрузка из Kinopoisk: ручной режим, очередь и авто-настройки')
+        .addTag('admin: alloha', 'Загрузка из Alloha: токен, ручной и постраничный парсинг, авто-режим')
         .addTag('images', 'Прокси изображений Kinopoisk через собственный домен')
         .addTag('film-submissions', 'Пользовательские заявки на фильмы (с модерацией)')
         .addTag('admin: film submissions', 'Модерация пользовательских заявок на фильмы')
