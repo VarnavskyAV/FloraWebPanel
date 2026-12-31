@@ -99,6 +99,7 @@
       border-radius: 4px;
       color: #e6d9b8;
     }
+    a { color: var(--accent); }
     ul, ol { padding-left: 22px; }
     li { margin: 4px 0; }
     .ok { color: var(--ok); }
@@ -147,6 +148,7 @@
 
     <h1>Flora — развёртывание на чистом сервере</h1>
     <p class="subtitle">Пошаговая инструкция по запуску backend + веб-панели администратора на чистом Ubuntu-сервере.</p>
+    <p class="subtitle">Полная документация по API, панели и ограничениям — в <a href="README.md">README.md</a>. Ниже — расширенный чек-лист развёртывания, включая Kinopoisk и прокси постеров.</p>
 
     <div class="toc">
       <strong>Содержание</strong>
@@ -161,6 +163,7 @@
         <li><a href="#admin">Создание первого администратора</a></li>
         <li><a href="#check">Проверка после запуска</a></li>
         <li><a href="#swagger">Доступ к Swagger UI</a></li>
+        <li><a href="#kinopoisk">Kinopoisk и прокси постеров</a></li>
         <li><a href="#link">Сопряжение ТВ ↔ телефон</a></li>
         <li><a href="#ws">WebSocket</a></li>
         <li><a href="#metrics">Метрики и аналитика</a></li>
@@ -255,8 +258,11 @@ git clone &lt;URL_РЕПОЗИТОРИЯ&gt; .
 
     <!-- 5 -->
     <h2 id="env">5. Настройка <code>.env</code></h2>
+    <blockquote>
+      Если <code>.env</code> уже создан и содержит рабочие секреты — <strong>не перезаписывай</strong> его из шаблона. Копируй шаблон только при первой установке.
+    </blockquote>
     <pre><code>cd /opt/flora
-cp .env.example .env
+[ -f .env ] || cp .env.example .env
 chmod 600 .env</code></pre>
 
     <p>Сгенерируй секреты:</p>
@@ -285,6 +291,9 @@ openssl rand -hex 12</code></pre>
         <tr><td><code>APP_PUBLIC_URL</code></td><td><code>https://api.dispatcherio.ru</code></td></tr>
         <tr><td><code>PUBLIC_STORAGE_BASE_URL</code></td><td><code>https://api.dispatcherio.ru/storage/flora-public</code></td></tr>
         <tr><td><code>CORS_ORIGINS</code></td><td>если браузерный клиент с другого origin — укажи; иначе оставь пустым</td></tr>
+        <tr><td><code>KINOPOISK_API_TOKEN</code></td><td>API-ключ <code>kinopoiskapiunofficial.tech</code>; нужен для ручной/автоматической загрузки, Resync через API и одобрения заявок без payload. Не оставляй реальный ключ в <code>.env.example</code></td></tr>
+        <tr><td><code>IMAGE_PROXY_BASE_URL</code></td><td><code>https://api.dispatcherio.ru</code> — origin для публичных ссылок на постеры; дальше меняется в админке</td></tr>
+        <tr><td><code>IMAGE_PROXY_MAX_BYTES</code>, <code>IMAGE_PROXY_TIMEOUT_MS</code></td><td>максимальный размер картинки (по умолчанию 15 МБ) и таймаут загрузки постера (8 с)</td></tr>
       </tbody>
     </table>
 
@@ -293,11 +302,16 @@ openssl rand -hex 12</code></pre>
       <li><code>JWT_ACCESS_SECRET</code> — минимум <strong>32 символа</strong>, иначе backend не стартует.</li>
       <li>Пароли БД/Redis/MinIO <strong>не должны содержать <code>@ : / ? #</code></strong> — иначе URL подключения сломается. <code>openssl rand -hex</code> безопасен.</li>
       <li>Если в <code>.env</code> есть <code>DATABASE_URL</code> / <code>REDIS_URL</code> с <code>change_me_*</code> — обнови и там пароли (или убедись, что compose собирает их сам).</li>
+      <li><code>.env</code> не попадает в git и Docker-образ. Не перезаписывай его при обновлении кода; реальные секреты храни только в <code>.env</code>.</li>
+      <li>После изменения <code>.env</code> пересоздай backend: <code>docker compose up -d backend</code>.</li>
+      <li><code>KINOPOISK_API_TOKEN</code> можно оставить пустым, если не нужны ручная/автоматическая загрузка, Resync из API и заявки без payload: прокси постеров и импорт готового JSON работают без ключа.</li>
     </ul>
 
     <p>Проверь, что ничего не забыл:</p>
     <pre><code>grep -n 'change_me' .env
 # Должно быть пусто</code></pre>
+    <pre><code># Проверка ключа Kinopoisk без вывода самого ключа
+grep -qE '^KINOPOISK_API_TOKEN=.+' .env &amp;&amp; echo 'Kinopoisk key: set' || echo 'Kinopoisk key: empty'</code></pre>
 
     <!-- 6 -->
     <h2 id="ssl">6. Запуск стека с выпуском TLS</h2>
@@ -390,11 +404,17 @@ curl -fsS https://api.dispatcherio.ru/api/v1/health
 curl -fsS -X POST https://api.dispatcherio.ru/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@dispatcherio.ru","password":"..."}'
-# {"accessToken":"...","refreshToken":"...","expiresIn":900,"user":{"role":"admin",...}}</code></pre>
+# {"accessToken":"...","refreshToken":"...","expiresIn":900,"user":{"role":"admin",...}}
+
+# Прокси постера Kinopoisk через Nginx
+curl -fsSI https://api.dispatcherio.ru/images/posters/kp/666.jpg
+# HTTP/2 200, content-type: image/...</code></pre>
 
     <p>Открыть в браузере:</p>
     <ul>
       <li><strong><code>https://api.dispatcherio.ru/admin/</code></strong> — войти под созданным админом.</li>
+      <li><strong><code>https://api.dispatcherio.ru/admin/kinopoisk</code></strong> — ручная/автоматическая загрузка из Kinopoisk, очередь и настройки прокси постеров.</li>
+      <li><strong><code>https://api.dispatcherio.ru/admin/moderation</code></strong> — вкладка «Заявки на фильмы»: проверка, одобрение и отклонение заявок пользователей.</li>
       <li><strong><code>https://api.dispatcherio.ru/api/docs</code></strong> — Swagger UI (Basic Auth из <code>DOCS_BASIC_USER</code> / <code>DOCS_BASIC_PASSWORD</code>). В Swagger нажми <strong>Authorize</strong> и вставь <code>accessToken</code>, полученный из <code>/auth/login</code>.</li>
     </ul>
 
@@ -417,7 +437,40 @@ DOCS_BASIC_PASSWORD=твой_длинный_пароль</code></pre>
     <pre><code>docker compose up -d backend nginx</code></pre>
 
     <!-- 10 -->
-    <h2 id="link">10. Сопряжение ТВ ↔ телефон</h2>
+    <h2 id="kinopoisk">10. Kinopoisk, прокси постеров и заявки на фильмы</h2>
+    <p>Backend сам ходит в <code>kinopoiskapiunofficial.tech</code> и <code>avatars.mds.yandex.net</code>; наружу отдаёт только публичные адреса на <code>api.dispatcherio.ru</code>. Ключ API задаётся только в <code>.env</code> и никогда не возвращается в API или админке (там лишь флаг «ключ задан»).</p>
+
+    <h3>Ручная и автоматическая загрузка</h3>
+    <ul>
+      <li>Панель: <strong><code>https://api.dispatcherio.ru/admin/kinopoisk</code></strong> — ручная загрузка по <code>kinopoiskId</code> (preview diff / импорт), очередь и настройки авто-режима.</li>
+      <li>Авто-режим по умолчанию выключен. Воркер просыпается раз в минуту и обрабатывает очередь только при включённом <code>autoEnabled</code>, заданном ключе и истечении интервала. Интервал, размер батча, задержка и число попыток хранятся в БД и меняются в панели без перезапуска.</li>
+      <li>Очередь хранится в PostgreSQL и переживает перезапуск; при рестарте backend задачи из <code>PROCESSING</code> возвращаются в <code>PENDING</code>. Воркер рассчитан на один инстанс backend.</li>
+      <li>Заявки пользователей на фильмы: API <code>POST /api/v1/film-submissions</code> и просмотр своих заявок; модерация — в панели <strong>«Модерация → Заявки на фильмы»</strong> (роли admin/moderator). При одобрении заявки без payload backend запрашивает фильм по <code>kinopoiskId</code>, поэтому нужен ключ.</li>
+    </ul>
+    <p>Если <code>KINOPOISK_API_TOKEN</code> не задан, загрузка из API и Resync через API недоступны, но прокси постеров, импорт готового JSON и заявки с payload продолжают работать.</p>
+
+    <h3>Прокси постеров</h3>
+    <p>URL постеров переписываются на лету перед отдачей JSON:</p>
+    <table>
+      <thead>
+        <tr><th>Источник</th><th>Публичный URL</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>https://kinopoiskapiunofficial.tech/images/posters/kp/666.jpg</code></td><td><code>https://api.dispatcherio.ru/images/posters/kp/666.jpg</code></td></tr>
+        <tr><td><code>https://avatars.mds.yandex.net/get-kinopoisk-image/…</code></td><td><code>https://api.dispatcherio.ru/get-kinopoisk-image/…</code></td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>Backend сам следует редиректу Kinopoisk → <code>avatars.mds.yandex.net</code> и отдаёт байты картинки. Клиент не видит upstream-редирект. Принимаются только растровые image Content-Type; SVG отклоняется.</li>
+      <li>Nginx обслуживает <code>/images/</code> и <code>/get-kinopoisk-image/</code> (только GET/HEAD) и кеширует ответы на диске в томе <code>nginx_cache</code> до 2 ГБ, 30 дней.</li>
+      <li>Origin и включение прокси меняются в админке: <strong>Kinopoisk → Прокси изображений</strong>. Если указываешь другой домен, направь его на этот сервер и проксируй эти два пути в backend.</li>
+      <li>После изменения конфигурации Nginx пересобери контейнер: <code>docker compose up -d --build nginx</code>.</li>
+    </ul>
+    <p>Проверка через Nginx (должен быть <code>200</code> и <code>Content-Type: image/...</code>):</p>
+    <pre><code>curl -fsSI https://api.dispatcherio.ru/images/posters/kp/666.jpg</code></pre>
+
+    <!-- 11 -->
+    <h2 id="link">11. Сопряжение ТВ ↔ телефон</h2>
     <p>Поток device linking по 6-символьному коду:</p>
 
     <h3>Шаг 1. ТВ запрашивает код</h3>
@@ -449,8 +502,8 @@ DOCS_BASIC_PASSWORD=твой_длинный_пароль</code></pre>
       <li>В панели: <code>/admin/devices</code> — все устройства (включая непривязанные ТВ), <code>/admin/link-codes</code> — журнал кодов, можно отменить неиспользованный.</li>
     </ul>
 
-    <!-- 11 -->
-    <h2 id="ws">11. WebSocket</h2>
+    <!-- 12 -->
+    <h2 id="ws">12. WebSocket</h2>
     <ul>
       <li>URL: <code>wss://api.dispatcherio.ru/api/v1/ws</code> (Socket.IO, path <code>/api/v1/ws</code>; Nginx делает upgrade).</li>
       <li>Аутентификация в handshake:</li>
@@ -471,8 +524,8 @@ socket.on('settings.updated', (payload) => { /* ... */ });</code></pre>
       <li>События отправляются в комнату <code>user:{userId}</code>; при блокировке пользователя сокеты закрываются.</li>
     </ul>
 
-    <!-- 12 -->
-    <h2 id="metrics">12. Метрики и аналитика</h2>
+    <!-- 13 -->
+    <h2 id="metrics">13. Метрики и аналитика</h2>
     <ul>
       <li><code>GET /api/v1/admin/metrics/overview?days=30</code> — дашборд: DAU/WAU/MAU, сессии, топ фильмов, конверсия в избранное, retention по когортам.</li>
       <li><code>POST /api/v1/admin/metrics/recompute</code> <code>{ "days": 30 }</code> — пересчитать <code>metrics_daily</code>.</li>
@@ -480,8 +533,8 @@ socket.on('settings.updated', (payload) => { /* ... */ });</code></pre>
       <li>Всё время — UTC. DAU/WAU/MAU считаются по <code>activity_events</code>.</li>
     </ul>
 
-    <!-- 13 -->
-    <h2 id="backup">13. Бэкапы PostgreSQL</h2>
+    <!-- 14 -->
+    <h2 id="backup">14. Бэкапы PostgreSQL</h2>
     <p>Скрипт <code>infra/scripts/backup-postgres.sh</code>: <code>pg_dump -Fc | gzip</code> → приватный бакет <code>flora-backups</code> (<code>backups/postgres/flora-&lt;timestamp&gt;.dump.gz</code>).</p>
     <p>Установка cron:</p>
     <pre><code>cd /opt/flora
@@ -497,14 +550,14 @@ sudo ./infra/scripts/backup-postgres.sh</code></pre>
   docker compose exec -T postgres sh -c \
   'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner'</code></pre>
 
-    <!-- 14 -->
-    <h2 id="cert-renew">14. Автопродление сертификата</h2>
+    <!-- 15 -->
+    <h2 id="cert-renew">15. Автопродление сертификата</h2>
     <p><code>certbot</code> устанавливает системный таймер (<code>certbot.timer</code>). Webroot-челлендж обслуживает HTTP-сервер Nginx на 80-м порту; deploy-hook перезагружает Nginx после продления.</p>
     <pre><code>sudo certbot renew --dry-run
 systemctl list-timers | grep certbot</code></pre>
 
-    <!-- 15 -->
-    <h2 id="maint">15. Обслуживание</h2>
+    <!-- 16 -->
+    <h2 id="maint">16. Обслуживание</h2>
 
     <h3>Перезагрузка сервера</h3>
     <pre><code>sudo reboot</code></pre>
@@ -518,14 +571,16 @@ docker compose ps
 git pull
 docker compose up -d --build</code></pre>
     <p>Миграции Prisma применяются автоматически при старте backend (<code>docker-entrypoint.sh</code> → <code>prisma migrate deploy</code>).</p>
+    <p>Панель администратора собирается в образ Nginx, поэтому изменения в <code>admin/</code> и Nginx-конфиге попадут в production только после пересборки образа. Если менялся только Nginx, достаточно:</p>
+    <pre><code>docker compose up -d --build nginx</code></pre>
 
     <h3>Просмотр логов</h3>
     <pre><code>docker compose logs -f backend
 docker compose logs -f nginx
 docker compose logs -f postgres</code></pre>
 
-    <!-- 16 -->
-    <h2 id="diag">16. Диагностика</h2>
+    <!-- 17 -->
+    <h2 id="diag">17. Диагностика</h2>
     <table>
       <thead>
         <tr><th>Симптом</th><th>Что проверить</th></tr>
@@ -540,6 +595,10 @@ docker compose logs -f postgres</code></pre>
         <tr><td>Пустая метрика DAU/WAU</td><td>активность считается только по <code>activity_events</code>; проверь <code>POST /events/batch</code></td></tr>
         <tr><td>MinIO upload 503</td><td><code>docker compose logs minio backend</code>; проверь <code>MINIO_ROOT_USER/PASSWORD</code></td></tr>
         <tr><td>Swagger UI 404 в production</td><td>заданы ли <code>DOCS_BASIC_USER</code>/<code>DOCS_BASIC_PASSWORD</code></td></tr>
+        <tr><td>Kinopoisk возвращает 503 <code>KINOPOISK_API_TOKEN is not configured</code></td><td>Добавь ключ в <code>.env</code> и пересоздай backend: <code>docker compose up -d backend</code> (ключ читается при старте)</td></tr>
+        <tr><td>Kinopoisk 429 или очередь стоит в <code>PENDING</code></td><td>Проверь лимит тарифа, уменьши <code>autoBatchSize</code> и увеличь интервал/задержку в панели; авто-режим должен быть включён, воркер тикает раз в минуту. FAILED-задачи перезапускаются кнопкой «Повторить»</td></tr>
+        <tr><td>404 на <code>/images/...</code></td><td>Пересобери Nginx после изменения конфига; проверь, что <code>imageProxyBaseUrl</code> указывает на домен, где Nginx обслуживает <code>/images/</code> и <code>/get-kinopoisk-image/</code></td></tr>
+        <tr><td>Прокси изображения отдаёт 502</td><td>upstream Kinopoisk/Yandex недоступен, редирект на неразрешённый хост или Content-Type не image; проверь <code>curl -I</code> к источнику и логи backend</td></tr>
         <tr><td><code>Timed out</code> снаружи при работающем Nginx</td><td>Внешний firewall/группа безопасности облака не пропускает 80/443 (не <code>ufw</code>)</td></tr>
       </tbody>
     </table>
@@ -566,8 +625,8 @@ docker compose logs -f postgres</code></pre>
     </table>
     <p>и убедиться, что они стоят выше правила DROP.</p>
 
-    <!-- 17 -->
-    <h2 id="points">17. Точки входа (итог)</h2>
+    <!-- 18 -->
+    <h2 id="points">18. Точки входа (итог)</h2>
     <table>
       <thead>
         <tr><th>URL</th><th>Назначение</th></tr>
@@ -578,13 +637,15 @@ docker compose logs -f postgres</code></pre>
         <tr><td><code>https://api.dispatcherio.ru/api/v1/ws</code></td><td>Socket.IO для реалтайм-синхронизации</td></tr>
         <tr><td><code>https://api.dispatcherio.ru/api/docs</code></td><td>Swagger UI (Basic Auth в production)</td></tr>
         <tr><td><code>https://api.dispatcherio.ru/admin/</code></td><td>Веб-панель администратора</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/images/...</code></td><td>Прокси постеров Kinopoisk (GET/HEAD)</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/get-kinopoisk-image/...</code></td><td>Прокси конечных Yandex-постеров (GET/HEAD)</td></tr>
         <tr><td><code>https://api.dispatcherio.ru/api/v1/health</code></td><td>Health-check</td></tr>
         <tr><td><code>https://api.dispatcherio.ru/storage/flora-public/...</code></td><td>Публичные файлы из MinIO (GET/HEAD)</td></tr>
       </tbody>
     </table>
 
-    <!-- 18 -->
-    <h2 id="checklist">18. Чек-лист «всё готово»</h2>
+    <!-- 19 -->
+    <h2 id="checklist">19. Чек-лист «всё готово»</h2>
     <ul class="checklist">
       <li>DNS <code>api.dispatcherio.ru</code> указывает на IP</li>
       <li>Порты 80/443 открыты в <code>ufw</code> и во внешнем firewall провайдера</li>
@@ -599,6 +660,8 @@ docker compose logs -f postgres</code></pre>
       <li><code>/admin/</code> открывается, логин работает</li>
       <li><code>/api/docs</code> открывается, Basic Auth проходит</li>
       <li>WS handshake проходит</li>
+      <li><code>KINOPOISK_API_TOKEN</code> задан, если нужны загрузка из API, Resync и одобрение заявок без payload</li>
+      <li><code>curl -I https://api.dispatcherio.ru/images/posters/kp/666.jpg</code> возвращает <code>200</code> и <code>Content-Type: image/...</code></li>
     </ul>
 
   </div>
