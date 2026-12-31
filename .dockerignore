@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+.env.*
+backend
+admin/node_modules
+admin/dist
+admin/.env*
+node_modules
+certbot
+coverage
+*.log
+.tmp-*

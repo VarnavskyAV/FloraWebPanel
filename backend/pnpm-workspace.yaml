@@ -1,0 +1,11 @@
+# pnpm v11 читает overrides только отсюда. confbox 0.3.2 нужен pkg-types 2.4.0,
+# который Prisma CLI использует при загрузке конфигурации.
+nodeLinker: hoisted
+# Разрешаем только необходимые install-скрипты Prisma; телеметрию @scarf/scarf отключаем.
+allowBuilds:
+  "@prisma/client": true
+  prisma: true
+  "@prisma/engines": true
+  "@scarf/scarf": false
+overrides:
+  confbox: 0.3.2

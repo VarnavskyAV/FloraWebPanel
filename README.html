@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flora — Развёртывание на чистом сервере</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #161a22;
+      --border: #2a3140;
+      --text: #e6e9ef;
+      --muted: #9aa4b2;
+      --accent: #6ea8fe;
+      --code-bg: #0b0e13;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --err: #f85149;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.6;
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 32px 20px 80px;
+    }
+    h1 {
+      font-size: 32px;
+      margin: 0 0 8px;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      color: var(--muted);
+      margin-bottom: 32px;
+    }
+    h2 {
+      font-size: 22px;
+      margin: 40px 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 {
+      font-size: 17px;
+      margin: 24px 0 8px;
+      color: #c9d1d9;
+    }
+    p { margin: 10px 0; }
+    code {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+    pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      font-size: inherit;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface);
+      font-weight: 600;
+    }
+    blockquote {
+      margin: 14px 0;
+      padding: 10px 14px;
+      border-left: 4px solid var(--warn);
+      background: rgba(210, 153, 34, 0.08);
+      border-radius: 4px;
+      color: #e6d9b8;
+    }
+    ul, ol { padding-left: 22px; }
+    li { margin: 4px 0; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .err { color: var(--err); }
+    .toc {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 18px;
+      margin-bottom: 28px;
+    }
+    .toc a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .toc a:hover { text-decoration: underline; }
+    .checklist {
+      list-style: none;
+      padding-left: 0;
+    }
+    .checklist li::before {
+      content: "☐ ";
+      color: var(--muted);
+    }
+    hr {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 32px 0;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+
+    <h1>Flora — развёртывание на чистом сервере</h1>
+    <p class="subtitle">Пошаговая инструкция по запуску backend + веб-панели администратора на чистом Ubuntu-сервере.</p>
+
+    <div class="toc">
+      <strong>Содержание</strong>
+      <ol>
+        <li><a href="#req">Требования</a></li>
+        <li><a href="#base">Базовая подготовка сервера</a></li>
+        <li><a href="#docker">Docker и Docker Compose v2</a></li>
+        <li><a href="#certbot">Certbot на хосте</a></li>
+        <li><a href="#clone">Клонирование проекта</a></li>
+        <li><a href="#env">Настройка <code>.env</code></a></li>
+        <li><a href="#ssl">Запуск стека с выпуском TLS</a></li>
+        <li><a href="#admin">Создание первого администратора</a></li>
+        <li><a href="#check">Проверка после запуска</a></li>
+        <li><a href="#swagger">Доступ к Swagger UI</a></li>
+        <li><a href="#link">Сопряжение ТВ ↔ телефон</a></li>
+        <li><a href="#ws">WebSocket</a></li>
+        <li><a href="#metrics">Метрики и аналитика</a></li>
+        <li><a href="#backup">Бэкапы PostgreSQL</a></li>
+        <li><a href="#cert-renew">Автопродление сертификата</a></li>
+        <li><a href="#maint">Обслуживание</a></li>
+        <li><a href="#diag">Диагностика</a></li>
+        <li><a href="#points">Точки входа (итог)</a></li>
+        <li><a href="#checklist">Чек-лист «всё готово»</a></li>
+      </ol>
+    </div>
+
+    <!-- 0 -->
+    <h2 id="req">0. Требования</h2>
+    <ul>
+      <li><strong>Сервер</strong>: Ubuntu 22.04 / 24.04 LTS, root или sudo.</li>
+      <li><strong>DNS</strong>: A-запись <code>api.dispatcherio.ru</code> → IP сервера.</li>
+    </ul>
+    <pre><code>dig +short api.dispatcherio.ru</code></pre>
+    <p>Должен вернуться IP сервера. Если пусто — подожди propagation (5–15 мин, иногда до 24 ч).</p>
+    <ul>
+      <li><strong>Порты 80 и 443</strong> доступны из интернета (нужно для Let's Encrypt).</li>
+      <li><strong>SSH</strong> работает (обычно на нестандартном порту, например 5347 — запомни его).</li>
+    </ul>
+
+    <blockquote>
+      ⚠️ Если на сервере уже работает системный Nginx/Apache на 80/443 — останови и отключи автозапуск:
+      <pre><code>sudo systemctl stop nginx apache2 2>/dev/null || true
+sudo systemctl disable nginx apache2 2>/dev/null || true</code></pre>
+    </blockquote>
+
+    <!-- 1 -->
+    <h2 id="base">1. Базовая подготовка сервера</h2>
+    <pre><code>sudo apt-get update &amp;&amp; sudo apt-get upgrade -y
+sudo apt-get install -y curl git openssl ufw</code></pre>
+
+    <p>Настрой firewall:</p>
+    <pre><code>sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+sudo ufw status</code></pre>
+
+    <blockquote>
+      ⚠️ <strong>Если SSH на нестандартном порту</strong> (например, 5347) — сначала разреши его, потом включай ufw, иначе потеряешь доступ:
+      <pre><code>sudo ufw allow 5347/tcp
+sudo ufw enable</code></pre>
+    </blockquote>
+
+    <blockquote>
+      При обновлении пакетов может появиться окно <code>Configuring openssh-server</code> про <code>sshd_config</code> — выбирай <strong>keep the local version currently installed</strong> (не заменяй конфиг, иначе можно потерять SSH-доступ).<br><br>
+      Может появиться окно <code>Daemons using outdated libraries</code> (<code>needrestart</code>) — оставь галочки по умолчанию (<code>cron</code>, <code>multipathd</code>, <code>serial-getty@ttyS0</code>) и нажми <code>&lt;Ok&gt;</code>. Не отмечай <code>systemd-logind</code>, <code>dbus</code>, <code>getty@tty1</code>.
+    </blockquote>
+
+    <!-- 2 -->
+    <h2 id="docker">2. Docker и Docker Compose v2</h2>
+    <pre><code>curl -fsSL https://get.docker.com | sudo sh
+
+# Проверка
+docker --version
+docker compose version</code></pre>
+
+    <p>Добавь пользователя в группу <code>docker</code>:</p>
+    <pre><code>sudo usermod -aG docker $USER
+# Перелогинься по SSH, чтобы применилось</code></pre>
+
+    <p>Проверка:</p>
+    <pre><code>docker run --rm hello-world</code></pre>
+
+    <!-- 3 -->
+    <h2 id="certbot">3. Certbot на хосте</h2>
+    <p>Certbot нужен <strong>на хост-машине</strong>, не в контейнере: <code>bootstrap-ssl.sh</code> использует <code>--webroot</code> и пишет challenge в <code>./certbot/www</code>, который монтируется в контейнерный Nginx.</p>
+    <pre><code>sudo apt-get install -y certbot
+certbot --version</code></pre>
+
+    <!-- 4 -->
+    <h2 id="clone">4. Клонирование проекта</h2>
+    <p>Размести проект в <code>/opt/flora</code>:</p>
+    <pre><code>sudo mkdir -p /opt/flora
+sudo chown $USER:$USER /opt/flora
+cd /opt/flora
+
+# Вариант А: git
+git clone &lt;URL_РЕПОЗИТОРИЯ&gt; .
+
+# Вариант Б: архив
+# scp archive.tar.gz user@server:/opt/flora/ &amp;&amp; tar -xzf archive.tar.gz</code></pre>
+
+    <p>Проверь структуру (скрытые файлы видны только с <code>-a</code>):</p>
+    <pre><code>ls -la
+# Должны быть: backend/, admin/, nginx/, infra/, docker-compose.yml, .env.example, README.md</code></pre>
+
+    <!-- 5 -->
+    <h2 id="env">5. Настройка <code>.env</code></h2>
+    <pre><code>cd /opt/flora
+cp .env.example .env
+chmod 600 .env</code></pre>
+
+    <p>Сгенерируй секреты:</p>
+    <pre><code># Пароли БД / Redis / MinIO (URL-safe hex, 48 символов) — 3 раза
+openssl rand -hex 24
+
+# JWT_ACCESS_SECRET (base64, минимум 32 символа)
+openssl rand -base64 48
+
+# Пароль для Swagger Basic Auth
+openssl rand -hex 12</code></pre>
+
+    <p>Открой <code>.env</code> (<code>nano .env</code>) и заполни <strong>все</strong> <code>change_me_*</code>:</p>
+    <table>
+      <thead>
+        <tr><th>Переменная</th><th>Что вписать</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>POSTGRES_PASSWORD</code></td><td>первый <code>openssl rand -hex 24</code></td></tr>
+        <tr><td><code>REDIS_PASSWORD</code></td><td>второй <code>openssl rand -hex 24</code></td></tr>
+        <tr><td><code>MINIO_ROOT_PASSWORD</code></td><td>третий <code>openssl rand -hex 24</code></td></tr>
+        <tr><td><code>JWT_ACCESS_SECRET</code></td><td><code>openssl rand -base64 48</code> (минимум 32 символа!)</td></tr>
+        <tr><td><code>LETSENCRYPT_EMAIL</code></td><td>твой реальный email</td></tr>
+        <tr><td><code>DOCS_BASIC_USER</code></td><td>например <code>admin</code></td></tr>
+        <tr><td><code>DOCS_BASIC_PASSWORD</code></td><td>длинный пароль (для Swagger UI)</td></tr>
+        <tr><td><code>APP_PUBLIC_URL</code></td><td><code>https://api.dispatcherio.ru</code></td></tr>
+        <tr><td><code>PUBLIC_STORAGE_BASE_URL</code></td><td><code>https://api.dispatcherio.ru/storage/flora-public</code></td></tr>
+        <tr><td><code>CORS_ORIGINS</code></td><td>если браузерный клиент с другого origin — укажи; иначе оставь пустым</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Важно:</strong></p>
+    <ul>
+      <li><code>JWT_ACCESS_SECRET</code> — минимум <strong>32 символа</strong>, иначе backend не стартует.</li>
+      <li>Пароли БД/Redis/MinIO <strong>не должны содержать <code>@ : / ? #</code></strong> — иначе URL подключения сломается. <code>openssl rand -hex</code> безопасен.</li>
+      <li>Если в <code>.env</code> есть <code>DATABASE_URL</code> / <code>REDIS_URL</code> с <code>change_me_*</code> — обнови и там пароли (или убедись, что compose собирает их сам).</li>
+    </ul>
+
+    <p>Проверь, что ничего не забыл:</p>
+    <pre><code>grep -n 'change_me' .env
+# Должно быть пусто</code></pre>
+
+    <!-- 6 -->
+    <h2 id="ssl">6. Запуск стека с выпуском TLS</h2>
+    <p>Скрипт <code>bootstrap-ssl.sh</code> делает всё сам: временный self-signed сертификат → сборка образов → <code>docker compose up</code> → получение Let's Encrypt через webroot → reload Nginx → установка deploy-hook для автопродления.</p>
+    <pre><code>cd /opt/flora
+chmod +x infra/scripts/*.sh
+sudo -E bash infra/scripts/bootstrap-ssl.sh</code></pre>
+
+    <p><strong>Что должно произойти:</strong></p>
+    <ol>
+      <li>Создаётся заглушка сертификата в <code>/etc/letsencrypt/live/api.dispatcherio.ru/</code>.</li>
+      <li><code>docker compose up -d --build</code> поднимает <code>postgres</code>, <code>redis</code>, <code>minio</code>, <code>backend</code>, <code>nginx</code>.</li>
+      <li>Backend при старте выполняет <code>prisma migrate deploy</code>.</li>
+      <li>Certbot получает боевой сертификат через webroot.</li>
+      <li>Nginx перезагружается с боевым сертификатом.</li>
+    </ol>
+
+    <p><strong>Если что-то пошло не так — смотри логи:</strong></p>
+    <pre><code>docker compose ps
+docker compose logs -f backend
+docker compose logs -f nginx</code></pre>
+
+    <p><strong>Типичные ошибки:</strong></p>
+    <table>
+      <thead>
+        <tr><th>Ошибка</th><th>Причина</th><th>Решение</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>live directory exists for api.dispatcherio.ru</code></td>
+          <td>Скрипт создал заглушку, Certbot видит существующий <code>live/</code></td>
+          <td>Удалить <code>live/</code>, <code>archive/</code>, <code>renewal/</code> и перезапустить (см. ниже)</td>
+        </tr>
+        <tr>
+          <td><code>Timeout during connect (likely firewall problem)</code></td>
+          <td>Порт 80 не доступен извне</td>
+          <td>Открыть 80/443 в панели провайдера (облачный firewall / группа безопасности), не только в <code>ufw</code></td>
+        </tr>
+        <tr>
+          <td><code>backend</code> не стартует</td>
+          <td><code>JWT_ACCESS_SECRET</code> &lt; 32 символов, занят порт, битый <code>DATABASE_URL</code></td>
+          <td>Проверить <code>.env</code>, <code>docker compose logs backend</code></td>
+        </tr>
+        <tr>
+          <td>Пароль БД содержит <code>@</code></td>
+          <td>Ломается <code>DATABASE_URL</code></td>
+          <td>Пересоздать пароль через <code>openssl rand -hex</code></td>
+        </tr>
+        <tr>
+          <td><code>nginx</code> не стартует</td>
+          <td>Нет сертификата в <code>/etc/letsencrypt/live/api.dispatcherio.ru</code></td>
+          <td>Запустить <code>bootstrap-ssl.sh</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p><strong>Ручная чистка заглушки, если Certbot упал с <code>live directory exists</code>:</strong></p>
+    <pre><code>sudo rm -rf /etc/letsencrypt/live/api.dispatcherio.ru \
+            /etc/letsencrypt/archive/api.dispatcherio.ru \
+            /etc/letsencrypt/renewal/api.dispatcherio.ru.conf
+sudo -E bash infra/scripts/bootstrap-ssl.sh</code></pre>
+
+    <!-- 7 -->
+    <h2 id="admin">7. Создание первого администратора</h2>
+    <p>Публичной регистрации админов нет: <code>POST /auth/register</code> всегда создаёт <code>user</code>. Первый админ — только CLI:</p>
+    <pre><code>cd /opt/flora
+docker compose exec backend node dist/cli/create-admin.js \
+  --email admin@dispatcherio.ru \
+  --password 'ДлинныйПарольМинимум12Символов' \
+  --nickname 'Flora Admin'</code></pre>
+    <ul>
+      <li>Пароль администратора: <strong>12–72 байта</strong> (bcrypt).</li>
+      <li>Обязательно в одинарных кавычках, чтобы shell не съел спецсимволы.</li>
+      <li>Если пользователь с таким email уже есть — команда завершится ошибкой и ничего не изменит.</li>
+      <li>Повысить существующего пользователя до админа:
+        <pre><code>docker compose exec backend node dist/cli/create-admin.js \
+  --email admin@dispatcherio.ru \
+  --password 'НеВАжен' \
+  --promote</code></pre>
+      </li>
+    </ul>
+
+    <!-- 8 -->
+    <h2 id="check">8. Проверка после запуска</h2>
+    <pre><code># Health
+curl -fsS https://api.dispatcherio.ru/api/v1/health
+# {"status":"ok","database":"up","redis":"up",...}
+
+# Логин админа
+curl -fsS -X POST https://api.dispatcherio.ru/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@dispatcherio.ru","password":"..."}'
+# {"accessToken":"...","refreshToken":"...","expiresIn":900,"user":{"role":"admin",...}}</code></pre>
+
+    <p>Открыть в браузере:</p>
+    <ul>
+      <li><strong><code>https://api.dispatcherio.ru/admin/</code></strong> — войти под созданным админом.</li>
+      <li><strong><code>https://api.dispatcherio.ru/api/docs</code></strong> — Swagger UI (Basic Auth из <code>DOCS_BASIC_USER</code> / <code>DOCS_BASIC_PASSWORD</code>). В Swagger нажми <strong>Authorize</strong> и вставь <code>accessToken</code>, полученный из <code>/auth/login</code>.</li>
+    </ul>
+
+    <!-- 9 -->
+    <h2 id="swagger">9. Доступ к Swagger UI</h2>
+    <p>Swagger закрыт <strong>Basic Auth</strong> (не путать с JWT пользователя):</p>
+    <ol>
+      <li>Открой <code>https://api.dispatcherio.ru/api/docs</code>.</li>
+      <li>Браузер спросит логин/пароль — введи <code>DOCS_BASIC_USER</code> / <code>DOCS_BASIC_PASSWORD</code> из <code>.env</code>:
+        <pre><code>grep -E '^DOCS_BASIC_' /opt/flora/.env</code></pre>
+      </li>
+      <li>Внутри Swagger нажми <strong>Authorize</strong> (замок) → вставь <code>accessToken</code> из <code>/api/v1/auth/login</code> → <strong>Authorize</strong>.</li>
+      <li>Теперь можно тыкать <strong>Try it out</strong> по эндпоинтам <code>/api/v1/admin/*</code>.</li>
+    </ol>
+    <p><strong>Если <code>DOCS_BASIC_*</code> пустые</strong> — Swagger в production намеренно отключён. Чтобы включить:</p>
+    <pre><code>DOCS_ENABLED=true
+DOCS_BASIC_USER=admin
+DOCS_BASIC_PASSWORD=твой_длинный_пароль</code></pre>
+    <p>и перезапусти:</p>
+    <pre><code>docker compose up -d backend nginx</code></pre>
+
+    <!-- 10 -->
+    <h2 id="link">10. Сопряжение ТВ ↔ телефон</h2>
+    <p>Поток device linking по 6-символьному коду:</p>
+
+    <h3>Шаг 1. ТВ запрашивает код</h3>
+    <pre><code>curl -X POST https://api.dispatcherio.ru/api/v1/link/request \
+  -H 'Content-Type: application/json' \
+  -d '{"deviceName":"TV в гостиной","fingerprint":"tv-abc-123"}'
+# → {"code":"A7K9F2","expiresAt":"...","expiresInSeconds":300,"status":"pending"}</code></pre>
+    <p>ТВ показывает код на экране и опрашивает статус каждые 2–3 сек:</p>
+    <pre><code>curl "https://api.dispatcherio.ru/api/v1/link/status?code=A7K9F2"
+# пока не подтверждён → {"status":"pending"}</code></pre>
+
+    <h3>Шаг 2. Телефон подтверждает код</h3>
+    <p>Телефон уже залогинен (есть JWT):</p>
+    <pre><code>curl -X POST https://api.dispatcherio.ru/api/v1/link/confirm \
+  -H "Authorization: Bearer &lt;JWT_телефона&gt;" \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"A7K9F2"}'</code></pre>
+
+    <h3>Шаг 3. ТВ получает JWT</h3>
+    <pre><code>curl "https://api.dispatcherio.ru/api/v1/link/status?code=A7K9F2"
+# → {"status":"confirmed","accessToken":"...","refreshToken":"...","user":{...}}</code></pre>
+    <p>Код атомарно переводится в <code>consumed</code> — повторно токены не выдаются.</p>
+
+    <p>Детали:</p>
+    <ul>
+      <li>Код живёт <strong>5 минут</strong> (<code>LINK_CODE_TTL_SECONDS=300</code>).</li>
+      <li>Код одноразовый: после <code>confirmed</code>/<code>consumed</code>/<code>expired</code> токены не выдаёт.</li>
+      <li>Rate limit на <code>POST /link/confirm</code> — 5 запросов/мин с IP (защита от перебора).</li>
+      <li>В панели: <code>/admin/devices</code> — все устройства (включая непривязанные ТВ), <code>/admin/link-codes</code> — журнал кодов, можно отменить неиспользованный.</li>
+    </ul>
+
+    <!-- 11 -->
+    <h2 id="ws">11. WebSocket</h2>
+    <ul>
+      <li>URL: <code>wss://api.dispatcherio.ru/api/v1/ws</code> (Socket.IO, path <code>/api/v1/ws</code>; Nginx делает upgrade).</li>
+      <li>Аутентификация в handshake:</li>
+    </ul>
+    <pre><code>import { io } from 'socket.io-client';
+
+const socket = io('https://api.dispatcherio.ru', {
+  path: '/api/v1/ws',
+  transports: ['websocket', 'polling'],
+  auth: { token: accessToken, deviceId: 'tv-living-room' },
+});
+
+socket.on('connected', ({ userId }) => console.log('online', userId));
+socket.on('resume.updated', (payload) => { /* ... */ });
+socket.on('favorite.updated', (payload) => { /* ... */ });
+socket.on('settings.updated', (payload) => { /* ... */ });</code></pre>
+    <ul>
+      <li>События отправляются в комнату <code>user:{userId}</code>; при блокировке пользователя сокеты закрываются.</li>
+    </ul>
+
+    <!-- 12 -->
+    <h2 id="metrics">12. Метрики и аналитика</h2>
+    <ul>
+      <li><code>GET /api/v1/admin/metrics/overview?days=30</code> — дашборд: DAU/WAU/MAU, сессии, топ фильмов, конверсия в избранное, retention по когортам.</li>
+      <li><code>POST /api/v1/admin/metrics/recompute</code> <code>{ "days": 30 }</code> — пересчитать <code>metrics_daily</code>.</li>
+      <li>Cron (<code>@Cron('7 * * * *')</code>) ежечасно пересчитывает сегодня и вчера; при старте в фоне досчитываются последние 14 дней.</li>
+      <li>Всё время — UTC. DAU/WAU/MAU считаются по <code>activity_events</code>.</li>
+    </ul>
+
+    <!-- 13 -->
+    <h2 id="backup">13. Бэкапы PostgreSQL</h2>
+    <p>Скрипт <code>infra/scripts/backup-postgres.sh</code>: <code>pg_dump -Fc | gzip</code> → приватный бакет <code>flora-backups</code> (<code>backups/postgres/flora-&lt;timestamp&gt;.dump.gz</code>).</p>
+    <p>Установка cron:</p>
+    <pre><code>cd /opt/flora
+sudo cp infra/cron/flora-backup /etc/cron.d/flora-backup
+sudo chmod 644 /etc/cron.d/flora-backup
+# Проверь путь внутри файла — должен указывать на /opt/flora
+sudo cat /etc/cron.d/flora-backup</code></pre>
+    <p>Ручной тест:</p>
+    <pre><code>chmod +x infra/scripts/backup-postgres.sh
+sudo ./infra/scripts/backup-postgres.sh</code></pre>
+    <p>Восстановление:</p>
+    <pre><code>gunzip -c flora-&lt;timestamp&gt;.dump.gz | \
+  docker compose exec -T postgres sh -c \
+  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner'</code></pre>
+
+    <!-- 14 -->
+    <h2 id="cert-renew">14. Автопродление сертификата</h2>
+    <p><code>certbot</code> устанавливает системный таймер (<code>certbot.timer</code>). Webroot-челлендж обслуживает HTTP-сервер Nginx на 80-м порту; deploy-hook перезагружает Nginx после продления.</p>
+    <pre><code>sudo certbot renew --dry-run
+systemctl list-timers | grep certbot</code></pre>
+
+    <!-- 15 -->
+    <h2 id="maint">15. Обслуживание</h2>
+
+    <h3>Перезагрузка сервера</h3>
+    <pre><code>sudo reboot</code></pre>
+    <p>После ребута контейнеры поднимаются автоматически (<code>restart: unless-stopped</code>). Проверка:</p>
+    <pre><code>cd /opt/flora
+docker compose ps
+# все 5 контейнеров Up / Up (healthy)</code></pre>
+
+    <h3>Обновление кода</h3>
+    <pre><code>cd /opt/flora
+git pull
+docker compose up -d --build</code></pre>
+    <p>Миграции Prisma применяются автоматически при старте backend (<code>docker-entrypoint.sh</code> → <code>prisma migrate deploy</code>).</p>
+
+    <h3>Просмотр логов</h3>
+    <pre><code>docker compose logs -f backend
+docker compose logs -f nginx
+docker compose logs -f postgres</code></pre>
+
+    <!-- 16 -->
+    <h2 id="diag">16. Диагностика</h2>
+    <table>
+      <thead>
+        <tr><th>Симптом</th><th>Что проверить</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>backend</code> не стартует / <code>restarting</code></td><td><code>docker compose logs backend</code>; чаще всего <code>JWT_ACCESS_SECRET</code> &lt; 32 символов, занятый <code>PORT</code> или ошибка <code>DATABASE_URL</code></td></tr>
+        <tr><td><code>nginx</code> не стартует</td><td><code>docker compose logs nginx</code>; обычно нет сертификата в <code>/etc/letsencrypt/live/api.dispatcherio.ru</code> — запусти bootstrap</td></tr>
+        <tr><td>502 от Nginx</td><td><code>docker compose ps</code>, health backend, <code>docker compose logs nginx backend</code></td></tr>
+        <tr><td><code>prisma migrate deploy</code> падает</td><td>проверь <code>POSTGRES_*</code> и что том <code>postgres_data</code> доступен; пароль в <code>DATABASE_URL</code> URL-safe</td></tr>
+        <tr><td>401 на админских запросах</td><td>срок access истёк и refresh не сработал; перелогинься</td></tr>
+        <tr><td>429</td><td>сработал throttler; подожди минуту</td></tr>
+        <tr><td>Пустая метрика DAU/WAU</td><td>активность считается только по <code>activity_events</code>; проверь <code>POST /events/batch</code></td></tr>
+        <tr><td>MinIO upload 503</td><td><code>docker compose logs minio backend</code>; проверь <code>MINIO_ROOT_USER/PASSWORD</code></td></tr>
+        <tr><td>Swagger UI 404 в production</td><td>заданы ли <code>DOCS_BASIC_USER</code>/<code>DOCS_BASIC_PASSWORD</code></td></tr>
+        <tr><td><code>Timed out</code> снаружи при работающем Nginx</td><td>Внешний firewall/группа безопасности облака не пропускает 80/443 (не <code>ufw</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Проверка, что порты реально открыты снаружи</h3>
+    <p>На <strong>локальном компьютере</strong> (не на сервере):</p>
+    <pre><code>curl -v http://api.dispatcherio.ru/</code></pre>
+    <ul>
+      <li><code>Timed out</code> → внешний firewall/группа безопасности (панель провайдера).</li>
+      <li><code>Connection refused</code> → трафик дошёл, но никто не слушает (Nginx не поднят).</li>
+      <li>HTTP-ответ → сеть работает.</li>
+    </ul>
+
+    <h3>Внешний брандмауэр облака</h3>
+    <p>На скриншоте панели ВМ (Proxmox / облако) может быть «Политика ввода: УДАЛЕНИЕ» (DROP) при «Брандмауэр: НЕТ». Это значит: входящий трафик по умолчанию отбрасывается, и даже открытый в <code>ufw</code> порт 80 не пропустится. Нужно <strong>в панели провайдера</strong> добавить входящие правила:</p>
+    <table>
+      <thead>
+        <tr><th>Протокол</th><th>Порт</th><th>Источник</th><th>Действие</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>TCP</td><td>80</td><td><code>0.0.0.0/0</code></td><td>ACCEPT</td></tr>
+        <tr><td>TCP</td><td>443</td><td><code>0.0.0.0/0</code></td><td>ACCEPT</td></tr>
+      </tbody>
+    </table>
+    <p>и убедиться, что они стоят выше правила DROP.</p>
+
+    <!-- 17 -->
+    <h2 id="points">17. Точки входа (итог)</h2>
+    <table>
+      <thead>
+        <tr><th>URL</th><th>Назначение</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>https://api.dispatcherio.ru/api/v1/*</code></td><td>API для ТВ/телефона</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/api/v1/admin/*</code></td><td>Админский API (JWT, роли)</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/api/v1/ws</code></td><td>Socket.IO для реалтайм-синхронизации</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/api/docs</code></td><td>Swagger UI (Basic Auth в production)</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/admin/</code></td><td>Веб-панель администратора</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/api/v1/health</code></td><td>Health-check</td></tr>
+        <tr><td><code>https://api.dispatcherio.ru/storage/flora-public/...</code></td><td>Публичные файлы из MinIO (GET/HEAD)</td></tr>
+      </tbody>
+    </table>
+
+    <!-- 18 -->
+    <h2 id="checklist">18. Чек-лист «всё готово»</h2>
+    <ul class="checklist">
+      <li>DNS <code>api.dispatcherio.ru</code> указывает на IP</li>
+      <li>Порты 80/443 открыты в <code>ufw</code> и во внешнем firewall провайдера</li>
+      <li>Docker + Compose v2 работают</li>
+      <li>Certbot установлен на хосте</li>
+      <li>Проект в <code>/opt/flora</code></li>
+      <li><code>.env</code> заполнен, все <code>change_me_*</code> заменены, <code>JWT_ACCESS_SECRET</code> ≥ 32 символов</li>
+      <li><code>bootstrap-ssl.sh</code> прошёл успешно, сертификат Let's Encrypt получен</li>
+      <li><code>docker compose ps</code> — все 5 контейнеров <code>Up</code></li>
+      <li>Админ создан через CLI</li>
+      <li><code>curl /api/v1/health</code> → <code>status: ok</code></li>
+      <li><code>/admin/</code> открывается, логин работает</li>
+      <li><code>/api/docs</code> открывается, Basic Auth проходит</li>
+      <li>WS handshake проходит</li>
+    </ul>
+
+  </div>
+</body>
+</html>

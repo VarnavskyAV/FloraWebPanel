@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+coverage/
+*.tsbuildinfo
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+certbot/
+
+# Logs / temp
+*.log
+tmp/
+.tmp-*/
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/

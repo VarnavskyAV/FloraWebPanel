@@ -1,0 +1,6 @@
+# /etc/cron.d/flora-backup
+# Замените /opt/flora на фактический путь к репозиторию.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+15 3 * * * root /opt/flora/infra/scripts/backup-postgres.sh >> /var/log/flora-backup.log 2>&1
+

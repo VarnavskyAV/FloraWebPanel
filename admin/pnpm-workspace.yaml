@@ -1,0 +1,4 @@
+# pnpm v11: разрешаем только необходимый build-скрипт esbuild (Vite).
+nodeLinker: hoisted
+allowBuilds:
+  esbuild: true

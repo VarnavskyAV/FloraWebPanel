@@ -1,0 +1,622 @@
+// Flora API — Prisma schema (PostgreSQL 16)
+// Все идентификаторы таблиц/колонок — snake_case в БД, camelCase в TypeScript.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+}
+
+enum DeviceType {
+  TV
+  PHONE
+  WEB
+}
+
+enum LinkCodeStatus {
+  PENDING
+  CONFIRMED
+  CONSUMED
+  EXPIRED
+  CANCELLED
+}
+
+enum FilmSource {
+  KINOPOISK
+  MANUAL
+  MIXED
+}
+
+enum KinopoiskQueueStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+enum FilmSubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id                String     @id @default(uuid()) @db.Uuid
+  email             String     @unique @db.VarChar(320)
+  passwordHash      String     @map("password_hash") @db.VarChar(255)
+  nickname          String     @db.VarChar(100)
+  avatarUri         String?    @map("avatar_uri") @db.Text
+  role              UserRole   @default(USER)
+  status            UserStatus @default(ACTIVE)
+  blockReason       String?    @map("block_reason") @db.VarChar(500)
+  /// id профиля клиента flora.profile v2
+  profileId         String?    @map("profile_id") @db.VarChar(128)
+  profileCreatedAt  DateTime?  @map("profile_created_at") @db.Timestamptz(3)
+  profileLastLoginAt DateTime? @map("profile_last_login_at") @db.Timestamptz(3)
+  searchHistory     Json?      @map("search_history")
+  onboarding        Json?
+  updatePreferences Json?      @map("update_preferences")
+  /// Полный последний импортированный профиль — чтобы не терять неизвестные поля.
+  floraProfileRaw   Json?      @map("flora_profile_raw")
+  lastLoginAt       DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  refreshTokens     RefreshToken[]
+  devices           Device[]
+  linkCodes         DeviceLinkCode[]
+  favorites         Favorite[]
+  watchHistory      WatchHistory[]
+  resumePoints      ResumePoint[]
+  settings          UserSettings?
+  appearance        UserAppearance?
+  sessions          SessionLog[]
+  activityEvents    ActivityEvent[]
+  collections       Collection[]        @relation("CollectionCreator")
+  createdResources  FilmResource[]      @relation("FilmResourceCreator")
+  createdRelations  FilmRelation[]      @relation("FilmRelationCreator")
+  importLogs        FilmImportLog[]     @relation("FilmImportImporter")
+  auditLogs         AdminAuditLog[]     @relation("AdminAuditActor")
+  blocklistEntries  ContentBlocklist[]  @relation("ContentBlocklistCreator")
+  kinopoiskQueueItems KinopoiskQueueItem[] @relation("KinopoiskQueueRequester")
+  filmSubmissions     FilmSubmission[]     @relation("FilmSubmissionSubmitter")
+  reviewedSubmissions FilmSubmission[]     @relation("FilmSubmissionReviewer")
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// SHA-256 hex от непрозрачного refresh-токена. Сам токен в БД не хранится.
+  tokenHash    String    @unique @map("token_hash") @db.VarChar(64)
+  /// Все токены одной ротации (family) отзываются вместе при reuse detection.
+  familyId     String    @map("family_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  ipAddress    String?   @map("ip_address") @db.VarChar(64)
+  userAgent    String?   @map("user_agent") @db.Text
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model Device {
+  id          String     @id @default(uuid()) @db.Uuid
+  userId      String?    @map("user_id") @db.Uuid
+  name        String     @db.VarChar(100)
+  type        DeviceType @default(TV)
+  /// Стабильный идентификатор, который генерирует клиент (необязателен).
+  fingerprint String?    @db.VarChar(255)
+  lastSeenAt  DateTime   @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkCodes    DeviceLinkCode[]
+  sessions     SessionLog[]
+  activityEvents ActivityEvent[]
+
+  @@unique([userId, fingerprint])
+  @@index([userId])
+  @@index([lastSeenAt(sort: Desc)])
+  @@map("devices")
+}
+
+model DeviceLinkCode {
+  id          String         @id @default(uuid()) @db.Uuid
+  /// 6 символов из алфавита без визуально неоднозначных (0/O, 1/I/L).
+  code        String         @unique @db.Char(6)
+  deviceId    String         @map("device_id") @db.Uuid
+  status      LinkCodeStatus @default(PENDING)
+  userId      String?        @map("user_id") @db.Uuid
+  expiresAt   DateTime       @map("expires_at") @db.Timestamptz(3)
+  confirmedAt DateTime?      @map("confirmed_at") @db.Timestamptz(3)
+  consumedAt  DateTime?      @map("consumed_at") @db.Timestamptz(3)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  device Device  @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, expiresAt])
+  @@index([deviceId])
+  @@map("device_link_codes")
+}
+
+model SessionLog {
+  id              String    @id @default(uuid()) @db.Uuid
+  sessionId       String    @map("session_id") @db.VarChar(128)
+  userId          String    @map("user_id") @db.Uuid
+  deviceId        String?   @map("device_id") @db.Uuid
+  startedAt       DateTime  @map("started_at") @db.Timestamptz(3)
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz(3)
+  durationSeconds Int       @default(0) @map("duration_seconds")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, sessionId])
+  @@index([startedAt])
+  @@map("sessions_log")
+}
+
+model ActivityEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventId    String   @map("event_id") @db.VarChar(128)
+  userId     String   @map("user_id") @db.Uuid
+  deviceId   String?  @map("device_id") @db.Uuid
+  /// open_app | view_film | add_favorite | remove_favorite | любое будущее событие
+  type       String   @db.VarChar(64)
+  filmId     BigInt?  @map("film_id")
+  metadata   Json?
+  /// Время события на клиенте.
+  occurredAt DateTime @map("occurred_at") @db.Timestamptz(3)
+  /// Время приёма на сервере.
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, eventId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([type, createdAt(sort: Desc)])
+  @@index([occurredAt])
+  @@map("activity_events")
+}
+
+model Favorite {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// kinopoisk filmId (не FK: избранное переживает отсутствие фильма в каталоге).
+  filmId    BigInt   @map("film_id")
+  title     String   @default("") @db.Text
+  posterUrl String?  @map("poster_url") @db.Text
+  type      String?  @db.VarChar(64)
+  addedAt   DateTime @default(now()) @map("added_at") @db.Timestamptz(3)
+  isFavorite Boolean @default(true) @map("is_favorite")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, filmId])
+  @@index([userId, addedAt(sort: Desc)])
+  @@map("favorites")
+}
+
+model WatchHistory {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  filmId              BigInt   @map("film_id")
+  title               String   @default("") @db.Text
+  posterUrl           String?  @map("poster_url") @db.Text
+  progressSeconds     Int      @default(0) @map("progress_seconds")
+  totalDurationSeconds Int     @default(0) @map("total_duration_seconds")
+  status              String   @default("watching") @db.VarChar(32)
+  type                String?  @db.VarChar(64)
+  lastWatchedAt       DateTime @default(now()) @map("last_watched_at") @db.Timestamptz(3)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, filmId])
+  @@index([userId, lastWatchedAt(sort: Desc)])
+  @@map("watch_history")
+}
+
+model ResumePoint {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  movieId      BigInt   @map("movie_id")
+  title        String   @default("") @db.Text
+  seasonIndex  Int      @default(0) @map("season_index")
+  episodeIndex Int      @default(0) @map("episode_index")
+  positionMs   Int      @default(0) @map("position_ms")
+  durationMs   Int      @default(0) @map("duration_ms")
+  translation  String?  @db.VarChar(128)
+  isFinished   Boolean  @default(false) @map("is_finished")
+  wasPlaying   Boolean  @default(true) @map("was_playing")
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, movieId, seasonIndex, episodeIndex])
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("resume_points")
+}
+
+model UserSettings {
+  userId    String   @id @map("user_id") @db.Uuid
+  language  String   @default("ru") @db.VarChar(16)
+  theme     String   @default("system") @db.VarChar(32)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model UserAppearance {
+  userId    String   @id @map("user_id") @db.Uuid
+  themeMode String   @default("system") @map("theme_mode") @db.VarChar(32)
+  /// Произвольная палитра клиента, например { "accent": "#35d39a", "background": "#0b1110" }.
+  colors    Json?
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_appearance")
+}
+
+model Film {
+  id                        String     @id @default(uuid()) @db.Uuid
+  kinopoiskId               BigInt     @unique @map("kinopoisk_id")
+  kinopoiskHdId             String?    @map("kinopoisk_hd_id") @db.VarChar(128)
+  imdbId                    String?    @map("imdb_id") @db.VarChar(64)
+  nameRu                    String?    @map("name_ru") @db.Text
+  nameEn                    String?    @map("name_en") @db.Text
+  nameOriginal              String?    @map("name_original") @db.Text
+  type                      String?    @db.VarChar(64)
+  year                      Int?
+  startYear                 Int?       @map("start_year")
+  endYear                   Int?       @map("end_year")
+  filmLength                Int?       @map("film_length")
+  slogan                    String?    @db.Text
+  description               String?    @db.Text
+  shortDescription          String?    @map("short_description") @db.Text
+  editorAnnotation          String?    @map("editor_annotation") @db.Text
+  ratingKinopoisk           Float?     @map("rating_kinopoisk")
+  ratingKinopoiskVotes      Int?       @map("rating_kinopoisk_votes")
+  ratingImdb                Float?     @map("rating_imdb")
+  ratingImdbVotes           Int?       @map("rating_imdb_votes")
+  ratingFilmCritics         Float?     @map("rating_film_critics")
+  ratingAgeLimits           String?    @map("rating_age_limits") @db.VarChar(32)
+  ratingMpaa                String?    @map("rating_mpaa") @db.VarChar(32)
+  posterUrl                 String?    @map("poster_url") @db.Text
+  posterUrlPreview          String?    @map("poster_url_preview") @db.Text
+  coverUrl                  String?    @map("cover_url") @db.Text
+  logoUrl                   String?    @map("logo_url") @db.Text
+  webUrl                    String?    @map("web_url") @db.Text
+  serial                    Boolean?
+  shortFilm                 Boolean?   @map("short_film")
+  completed                 Boolean?
+  hasImax                   Boolean?   @map("has_imax")
+  has3D                     Boolean?   @map("has_3d")
+  isBlocked                 Boolean    @default(false) @map("is_blocked")
+  blockedReason             String?    @map("blocked_reason") @db.VarChar(500)
+  /// KINOPOISK | MANUAL | MIXED — см. README, раздел «Ручные правки и resync».
+  source                    FilmSource @default(KINOPOISK)
+  sourceVersion             String?    @map("source_version") @db.VarChar(128)
+  lastSyncAt                DateTime?  @map("last_sync_at") @db.Timestamptz(3)
+  /// HANDLE WITH CARE: присутствует всегда, кроме гипотетического ручного создания.
+  rawJson                   Json?      @map("raw_json")
+  /// Колонки, изменённые вручную; resync их не перезаписывает.
+  fieldOverrides            String[]   @default([]) @map("field_overrides")
+  createdAt                 DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                 DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  countries    FilmCountry[]
+  genres       FilmGenre[]
+  attributes   FilmAttribute[]
+  resources    FilmResource[]
+  relations    FilmRelation[] @relation("FilmRelationSource")
+  incoming     FilmRelation[] @relation("FilmRelationTarget")
+  collections  CollectionItem[]
+  importLogs   FilmImportLog[]
+  kinopoiskQueueItems KinopoiskQueueItem[]
+  filmSubmissions      FilmSubmission[]
+
+  @@index([year])
+  @@index([type])
+  @@index([ratingKinopoisk(sort: Desc)])
+  @@index([isBlocked])
+  @@index([nameRu])
+  @@map("films")
+}
+
+model FilmCountry {
+  filmId  String @map("film_id") @db.Uuid
+  country String @db.VarChar(160)
+
+  film Film @relation(fields: [filmId], references: [id], onDelete: Cascade)
+
+  @@id([filmId, country])
+  @@map("film_countries")
+}
+
+model FilmGenre {
+  filmId String @map("film_id") @db.Uuid
+  genre  String @db.VarChar(160)
+
+  film Film @relation(fields: [filmId], references: [id], onDelete: Cascade)
+
+  @@id([filmId, genre])
+  @@map("film_genres")
+}
+
+model FilmAttribute {
+  id        String   @id @default(uuid()) @db.Uuid
+  filmId    String   @map("film_id") @db.Uuid
+  key       String   @db.VarChar(128)
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  film Film @relation(fields: [filmId], references: [id], onDelete: Cascade)
+
+  @@unique([filmId, key])
+  @@map("film_attributes")
+}
+
+model FilmResource {
+  id           String   @id @default(uuid()) @db.Uuid
+  filmId       String   @map("film_id") @db.Uuid
+  /// kinopoisk_hd | ivi | okko | youtube | torrent | ...
+  provider     String   @db.VarChar(64)
+  /// stream | page | trailer | buy | rent
+  resourceType String   @map("resource_type") @db.VarChar(32)
+  title        String?  @db.Text
+  url          String   @db.Text
+  language     String?  @db.VarChar(32)
+  quality      String?  @db.VarChar(32)
+  isOfficial   Boolean  @default(false) @map("is_official")
+  isActive     Boolean  @default(true) @map("is_active")
+  priority     Int      @default(100)
+  metadata     Json?
+  createdBy    String?  @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  film    Film  @relation(fields: [filmId], references: [id], onDelete: Cascade)
+  creator User? @relation("FilmResourceCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([filmId, isActive, priority])
+  @@map("film_resources")
+}
+
+model FilmRelation {
+  id           String @id @default(uuid()) @db.Uuid
+  filmId       String @map("film_id") @db.Uuid
+  /// related | sequel | prequel | same_universe | external_page
+  relationType String @map("relation_type") @db.VarChar(32)
+  targetFilmId String? @map("target_film_id") @db.Uuid
+  externalUrl  String? @map("external_url") @db.Text
+  title        String? @db.Text
+  description  String? @db.Text
+  priority     Int     @default(100)
+  metadata     Json?
+  createdBy    String? @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  film       Film  @relation("FilmRelationSource", fields: [filmId], references: [id], onDelete: Cascade)
+  targetFilm Film? @relation("FilmRelationTarget", fields: [targetFilmId], references: [id], onDelete: Cascade)
+  creator    User? @relation("FilmRelationCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([filmId, priority])
+  @@index([targetFilmId])
+  @@map("film_relations")
+}
+
+model FilmImportLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  filmId        String?  @map("film_id") @db.Uuid
+  kinopoiskId   BigInt?  @map("kinopoisk_id")
+  sourceVersion String?  @map("source_version") @db.VarChar(128)
+  payload       Json?
+  /// created | updated | unchanged | failed
+  action        String   @db.VarChar(24)
+  error         String?  @db.Text
+  rowIndex      Int?     @map("row_index")
+  importedAt    DateTime @default(now()) @map("imported_at") @db.Timestamptz(3)
+  importedBy    String?  @map("imported_by") @db.Uuid
+
+  film       Film? @relation(fields: [filmId], references: [id], onDelete: SetNull)
+  importer   User? @relation("FilmImportImporter", fields: [importedBy], references: [id], onDelete: SetNull)
+
+  @@index([importedAt(sort: Desc)])
+  @@index([kinopoiskId])
+  @@index([filmId])
+  @@map("film_import_log")
+}
+
+model Collection {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String   @db.VarChar(200)
+  description String?  @db.Text
+  isPublic    Boolean  @default(false) @map("is_public")
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  creator User? @relation("CollectionCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  items   CollectionItem[]
+
+  @@index([isPublic])
+  @@map("collections")
+}
+
+model CollectionItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  collectionId String   @map("collection_id") @db.Uuid
+  filmId       String   @map("film_id") @db.Uuid
+  position     Int
+  addedAt      DateTime @default(now()) @map("added_at") @db.Timestamptz(3)
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  film       Film       @relation(fields: [filmId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, filmId])
+  @@index([collectionId, position])
+  @@index([filmId])
+  @@map("collection_items")
+}
+
+model ContentBlocklist {
+  id          String   @id @default(uuid()) @db.Uuid
+  kinopoiskId BigInt   @unique @map("kinopoisk_id")
+  title       String?  @db.Text
+  reason      String?  @db.Text
+  isActive    Boolean  @default(true) @map("is_active")
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  creator User? @relation("ContentBlocklistCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([isActive])
+  @@map("content_blocklist")
+}
+
+model AdminAuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  /// Снимок email: актор может быть удалён, а «кто» должно остаться в журнале.
+  actorEmail String?  @map("actor_email") @db.VarChar(320)
+  action     String   @db.VarChar(100)
+  entityType String   @map("entity_type") @db.VarChar(64)
+  entityId   String?  @map("entity_id") @db.VarChar(128)
+  metadata   Json?
+  ipAddress  String?  @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User? @relation("AdminAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)])
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@map("admin_audit_log")
+}
+
+model MetricsDaily {
+  date                     DateTime @id @db.Date
+  dau                      Int
+  wau                      Int
+  mau                      Int
+  sessionsStarted          Int      @default(0) @map("sessions_started")
+  avgSessionDurationSeconds Float   @default(0) @map("avg_session_duration_seconds")
+  eventsCount              Int      @default(0) @map("events_count")
+  newUsers                 Int      @default(0) @map("new_users")
+  viewUsers                Int      @default(0) @map("view_users")
+  favoriteUsers            Int      @default(0) @map("favorite_users")
+  favoriteAdds             Int      @default(0) @map("favorite_adds")
+  /// favoriteUsers / viewUsers (0..1); 0, если просмотров не было.
+  favoriteConversionRate   Float    @default(0) @map("favorite_conversion_rate")
+  /// [{ "filmId": 301, "title": "Матрица", "views": 5 }]
+  topFilms                 Json?
+  computedAt               DateTime @default(now()) @map("computed_at") @db.Timestamptz(3)
+
+  @@map("metrics_daily")
+}
+
+/// Singleton-настройки интеграции с Kinopoisk (id всегда 1).
+/// API-ключ здесь не хранится: он задаётся только через KINOPOISK_API_TOKEN в окружении.
+model KinopoiskSettings {
+  id                    Int       @id @default(1)
+  autoEnabled           Boolean   @default(false) @map("auto_enabled")
+  autoIntervalMinutes   Int       @default(60) @map("auto_interval_minutes")
+  autoBatchSize         Int       @default(5) @map("auto_batch_size")
+  autoDelayMs           Int       @default(1500) @map("auto_delay_ms")
+  autoMaxAttempts       Int       @default(3) @map("auto_max_attempts")
+  lastAutoRunAt         DateTime? @map("last_auto_run_at") @db.Timestamptz(3)
+  imageProxyEnabled     Boolean   @default(true) @map("image_proxy_enabled")
+  /// Публичный origin для прокси изображений. NULL → APP_PUBLIC_URL из окружения.
+  imageProxyBaseUrl     String?   @map("image_proxy_base_url") @db.VarChar(512)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("kinopoisk_settings")
+}
+
+/// Очередь ручной/автоматической загрузки карточек из Kinopoisk API.
+/// Одна запись на kinopoiskId; повторный enqueue сбрасывает существующую запись.
+model KinopoiskQueueItem {
+  id            String              @id @default(uuid()) @db.Uuid
+  kinopoiskId   BigInt              @unique @map("kinopoisk_id")
+  status        KinopoiskQueueStatus @default(PENDING)
+  attempts      Int                 @default(0)
+  lastError     String?             @map("last_error") @db.Text
+  filmId        String?             @map("film_id") @db.Uuid
+  requestedBy   String?             @map("requested_by") @db.Uuid
+  nextAttemptAt DateTime            @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  startedAt     DateTime?           @map("started_at") @db.Timestamptz(3)
+  finishedAt    DateTime?           @map("finished_at") @db.Timestamptz(3)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  film      Film? @relation(fields: [filmId], references: [id], onDelete: SetNull)
+  requester User? @relation("KinopoiskQueueRequester", fields: [requestedBy], references: [id], onDelete: SetNull)
+
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+  @@map("kinopoisk_queue")
+}
+
+/// Пользовательская заявка на фильм. Помощники присылают kinopoiskId и/или сырой JSON,
+/// администратор/модератор проверяет и импортирует его через обычный FilmImportService.
+model FilmSubmission {
+  id            String               @id @default(uuid()) @db.Uuid
+  kinopoiskId   BigInt?              @map("kinopoisk_id")
+  /// Сырой JSON Кинопоиска (если пользователь прислал данные), необязателен.
+  payload       Json?
+  note          String?              @db.Text
+  status        FilmSubmissionStatus @default(PENDING)
+  submittedBy   String?              @map("submitted_by") @db.Uuid
+  reviewedBy    String?              @map("reviewed_by") @db.Uuid
+  reviewComment String?              @map("review_comment") @db.Text
+  filmId        String?              @map("film_id") @db.Uuid
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  reviewedAt    DateTime?            @map("reviewed_at") @db.Timestamptz(3)
+
+  submitter User? @relation("FilmSubmissionSubmitter", fields: [submittedBy], references: [id], onDelete: SetNull)
+  reviewer  User? @relation("FilmSubmissionReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  film      Film? @relation(fields: [filmId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([submittedBy, createdAt])
+  @@index([kinopoiskId])
+  @@map("film_submissions")
+}
