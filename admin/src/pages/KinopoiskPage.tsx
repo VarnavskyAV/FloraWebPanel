@@ -27,7 +27,7 @@ import {
   Typography,
   type TableProps,
 } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import type {
@@ -41,6 +41,11 @@ import type {
 import { ImportResultView } from '../components/ImportResultView';
 import { ErrorPanel, PageHead } from '../components/ui';
 import { formatDateTime, formatNumber } from '../utils/format';
+import {
+  KINOPOISK_URL_EXAMPLE,
+  parseKinopoiskId,
+  parseKinopoiskIds,
+} from '../utils/kinopoisk';
 
 interface SettingsFormValues {
   autoEnabled: boolean;
@@ -51,9 +56,6 @@ interface SettingsFormValues {
   imageProxyEnabled: boolean;
   imageProxyBaseUrl: string;
 }
-
-const MAX_ENQUEUE = 5000;
-const MAX_KINOPOISK_ID = 2_147_483_647;
 
 const STATUS_META: Record<KinopoiskQueueStatus, { label: string; color: string }> = {
   pending: { label: 'Ожидает', color: 'gold' },
@@ -67,52 +69,13 @@ const STATUS_OPTIONS = (Object.keys(STATUS_META) as KinopoiskQueueStatus[]).map(
   label: STATUS_META[value].label,
 }));
 
-/** Разбирает "301, 666, 900-950" в уникальный список kinopoiskId. */
-const parseKinopoiskIds = (raw: string): number[] => {
-  const tokens = raw
-    .split(/[\s,;]+/)
-    .map((token) => token.trim())
-    .filter(Boolean);
-  if (tokens.length === 0) throw new Error('Укажите хотя бы один kinopoiskId или диапазон');
-
-  const ids = new Set<number>();
-  const add = (value: number) => {
-    if (!Number.isSafeInteger(value) || value < 1 || value > MAX_KINOPOISK_ID) {
-      throw new Error(`kinopoiskId должен быть целым числом от 1 до ${MAX_KINOPOISK_ID}`);
-    }
-    ids.add(value);
-  };
-
-  for (const token of tokens) {
-    const range = /^(\d+)\s*[-–—]\s*(\d+)$/.exec(token);
-    if (range) {
-      const from = Number(range[1]);
-      const to = Number(range[2]);
-      if (from < 1 || to > MAX_KINOPOISK_ID || from > to) {
-        throw new Error(`Некорректный диапазон: ${token}`);
-      }
-      if (ids.size + (to - from + 1) > MAX_ENQUEUE) {
-        throw new Error(`За один раз можно добавить не более ${MAX_ENQUEUE} kinopoiskId`);
-      }
-      for (let id = from; id <= to; id += 1) add(id);
-      continue;
-    }
-    if (!/^\d+$/.test(token)) throw new Error(`Некорректный фрагмент: ${token}`);
-    add(Number(token));
-    if (ids.size > MAX_ENQUEUE) {
-      throw new Error(`За один раз можно добавить не более ${MAX_ENQUEUE} kinopoiskId`);
-    }
-  }
-  return Array.from(ids);
-};
-
 export const KinopoiskPage = () => {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [form] = Form.useForm<SettingsFormValues>();
 
-  const [manualId, setManualId] = useState<number | null>(null);
+  const [manualInput, setManualInput] = useState('');
   const [manualResult, setManualResult] = useState<ImportResult | null>(null);
   const [queueInput, setQueueInput] = useState('');
   const [refetchDone, setRefetchDone] = useState(false);
@@ -120,6 +83,21 @@ export const KinopoiskPage = () => {
   const [queueLimit, setQueueLimit] = useState(10);
   const [queueStatus, setQueueStatus] = useState<KinopoiskQueueStatus | undefined>();
   const watchedProxyBase = Form.useWatch('imageProxyBaseUrl', form);
+
+  /** ID из поля ручной загрузки: принимает число или ссылку на страницу Кинопоиска. */
+  const manualParsed = useMemo(() => {
+    if (!manualInput.trim()) return { id: null, error: null };
+    try {
+      return { id: parseKinopoiskId(manualInput), error: null };
+    } catch (error) {
+      return {
+        id: null,
+        error: errorMessage(error, 'Проверьте kinopoiskId или ссылку на Кинопоиск'),
+      };
+    }
+  }, [manualInput]);
+  const manualId = manualParsed.id;
+  const manualError = manualParsed.error;
 
   const settingsQuery = useQuery<KinopoiskSettings>({
     queryKey: ['kinopoisk-settings'],
@@ -251,7 +229,7 @@ export const KinopoiskPage = () => {
 
   const handleManual = (dryRun: boolean) => {
     if (!manualId) {
-      message.warning('Укажите kinopoiskId');
+      message.warning(manualError || 'Укажите kinopoiskId или вставьте ссылку на страницу Кинопоиска');
       return;
     }
     manualMutation.mutate({ id: manualId, dryRun });
@@ -262,7 +240,7 @@ export const KinopoiskPage = () => {
       const kinopoiskIds = parseKinopoiskIds(queueInput);
       enqueueMutation.mutate({ kinopoiskIds, refetch: refetchDone });
     } catch (error) {
-      message.error(errorMessage(error, 'Проверьте список kinopoiskId'));
+      message.error(errorMessage(error, 'Проверьте список kinopoiskId или ссылок на Кинопоиск'));
     }
   };
 
@@ -392,7 +370,7 @@ export const KinopoiskPage = () => {
       <PageHead
         kicker="Источник"
         title="Kinopoisk"
-        description="Ручная загрузка карточки по kinopoiskId, очередь на автоматическую загрузку и настройки прокси изображений. Ключ Kinopoisk API задаётся только в окружении сервера и здесь не показывается."
+        description="Ручная загрузка карточки по kinopoiskId или ссылке на страницу Кинопоиска, очередь на автоматическую загрузку и настройки прокси изображений. Ключ Kinopoisk API задаётся только в окружении сервера и здесь не показывается."
         actions={
           <Button
             icon={<ReloadOutlined />}
@@ -437,21 +415,23 @@ export const KinopoiskPage = () => {
               <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
                 Запрос идёт на <span className="mono">/api/v2.2/films/&#123;kinopoiskId&#125;</span> с ключом
                 из окружения. Preview показывает diff и ничего не сохраняет; «Получить и импортировать»
-                обновляет карточку с учётом fieldOverrides и source=manual.
+                обновляет карточку с учётом fieldOverrides и source=manual. Вместо ID можно вставить
+                ссылку на страницу фильма или сериала Кинопоиска (например,{' '}
+                <span className="mono">{KINOPOISK_URL_EXAMPLE}</span>) — ID извлечётся из неё автоматически.
               </Typography.Paragraph>
               <Space wrap>
-                <InputNumber
-                  min={1}
-                  max={MAX_KINOPOISK_ID}
-                  precision={0}
-                  placeholder="kinopoiskId, например 666"
-                  value={manualId}
-                  onChange={(value) => {
-                    setManualId(typeof value === 'number' ? value : null);
+                <Input
+                  allowClear
+                  placeholder="ID или ссылка на Кинопоиск"
+                  value={manualInput}
+                  status={manualError ? 'error' : undefined}
+                  aria-label="Kinopoisk ID или ссылка на страницу фильма"
+                  onChange={(event) => {
+                    setManualInput(event.target.value);
                     setManualResult(null);
                   }}
                   onPressEnter={() => handleManual(true)}
-                  style={{ width: 260 }}
+                  style={{ width: 380, maxWidth: '100%' }}
                 />
                 <Button
                   icon={<CloudDownloadOutlined />}
@@ -471,6 +451,15 @@ export const KinopoiskPage = () => {
                   Получить и импортировать
                 </Button>
               </Space>
+              {manualError ? (
+                <Typography.Text type="danger" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
+                  {manualError}
+                </Typography.Text>
+              ) : manualId ? (
+                <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
+                  Kinopoisk ID: <span className="mono">{manualId}</span>
+                </Typography.Text>
+              ) : null}
 
               {manualResult && (
                 <div style={{ marginTop: 18 }}>
@@ -500,7 +489,7 @@ export const KinopoiskPage = () => {
                       </Button>
                       <Button
                         onClick={() => {
-                          setManualId(null);
+                          setManualInput('');
                           setManualResult(null);
                         }}
                       >
@@ -710,7 +699,7 @@ export const KinopoiskPage = () => {
             <div className="filter-bar" style={{ marginBottom: 14 }}>
               <Input.TextArea
                 rows={2}
-                placeholder="kinopoiskId: 301, 666, 900-950 (через запятую, пробел или перенос строки)"
+                placeholder={`kinopoiskId или ссылки Кинопоиска: 301, 666, 900-950, ${KINOPOISK_URL_EXAMPLE} (через запятую, пробел или перенос строки)`}
                 value={queueInput}
                 onChange={(event) => setQueueInput(event.target.value)}
                 style={{ flex: '1 1 360px', minWidth: 260 }}
@@ -769,7 +758,9 @@ export const KinopoiskPage = () => {
             <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 12 }}>
               Очередь хранится в PostgreSQL и переживает перезапуск. Задачи, прерванные рестартом,
               возвращаются в PENDING. Повторный enqueue уже существующего kinopoiskId по умолчанию
-              пропускается; включите «Перезапросить…», чтобы обновить карточку из источника.
+              пропускается; включите «Перезапросить…», чтобы обновить карточку из источника. В поле
+              добавления можно вставлять ссылки на страницы Кинопоиска (например,{' '}
+              <span className="mono">{KINOPOISK_URL_EXAMPLE}</span>) — ID извлекаются автоматически.
             </Typography.Paragraph>
           </Card>
         </>
@@ -777,4 +768,3 @@ export const KinopoiskPage = () => {
     </>
   );
 };
-
