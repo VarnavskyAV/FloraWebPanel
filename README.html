@@ -208,7 +208,7 @@ sudo ufw enable
 sudo ufw status</code></pre>
 
     <blockquote>
-      ⚠️ <strong>Если SSH на нестандартном порту</strong> (например, 5347) — сначала разреши его, потом включай ufw, иначе потеряешь доступ:
+      ⚠️ <strong>Если SSH на нестандартном порту(!)</strong> (например, 5347) — сначала разреши его, потом включай ufw, иначе потеряешь доступ:
       <pre><code>sudo ufw allow 5347/tcp
 sudo ufw enable</code></pre>
     </blockquote>
