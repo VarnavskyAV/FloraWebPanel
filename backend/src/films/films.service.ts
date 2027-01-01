@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { looksLikeKinopoiskQuery, parseKinopoiskIdQuery } from '../common/kinopoisk-url';
 import { pageArgs, pageResult } from '../common/pagination';
 import { isUuid, toBigIntId } from '../common/value-parsers';
 import { PrismaService } from '../prisma/prisma.service';
@@ -166,15 +167,49 @@ export class FilmsService {
     const term = query.q?.trim();
 
     if (term) {
-      const qOr: Prisma.FilmWhereInput[] = [
-        { nameRu: { contains: term, mode: 'insensitive' } },
-        { nameEn: { contains: term, mode: 'insensitive' } },
-        { nameOriginal: { contains: term, mode: 'insensitive' } },
-        { imdbId: { contains: term, mode: 'insensitive' } },
-      ];
-      const numeric = /^\d+$/.test(term) ? toBigIntId(term) : null;
-      if (numeric !== null) qOr.push({ kinopoiskId: numeric });
-      conditions.push({ OR: qOr });
+      if (admin) {
+        const kinopoiskId = parseKinopoiskIdQuery(term);
+        const numeric = /^\d+$/.test(term);
+        if (kinopoiskId !== null) {
+          const idOr: Prisma.FilmWhereInput[] = [{ kinopoiskId }];
+          if (numeric) {
+            // Число может быть названием фильма («1917», «300»). Добавляем только точное
+            // совпадение по названию, без «содержит», чтобы не находить лишние фильмы.
+            idOr.push(...this.exactTitleWhere(term));
+          }
+          conditions.push(idOr.length === 1 ? idOr[0] : { OR: idOr });
+        } else if (looksLikeKinopoiskQuery(term)) {
+          // ID вне допустимого диапазона или ссылка Кинопоиска без ID фильма/сериала.
+          conditions.push({ kinopoiskId: -1n });
+        } else if (query.exact === true) {
+          conditions.push({
+            OR: [
+              ...this.exactTitleWhere(term),
+              { imdbId: { equals: term, mode: 'insensitive' } },
+            ],
+          });
+        } else {
+          conditions.push({
+            OR: [
+              { nameRu: { contains: term, mode: 'insensitive' } },
+              { nameEn: { contains: term, mode: 'insensitive' } },
+              { nameOriginal: { contains: term, mode: 'insensitive' } },
+              { imdbId: { contains: term, mode: 'insensitive' } },
+            ],
+          });
+        }
+      } else {
+        // Публичный поиск оставляем прежним: подстрока по названиям/IMDb и kinopoiskId для чисел.
+        const qOr: Prisma.FilmWhereInput[] = [
+          { nameRu: { contains: term, mode: 'insensitive' } },
+          { nameEn: { contains: term, mode: 'insensitive' } },
+          { nameOriginal: { contains: term, mode: 'insensitive' } },
+          { imdbId: { contains: term, mode: 'insensitive' } },
+        ];
+        const numeric = /^\d+$/.test(term) ? toBigIntId(term) : null;
+        if (numeric !== null) qOr.push({ kinopoiskId: numeric });
+        conditions.push({ OR: qOr });
+      }
     }
     if (query.year !== undefined) conditions.push({ year: query.year });
     if (query.type) conditions.push({ type: { equals: query.type, mode: 'insensitive' } });
@@ -230,6 +265,14 @@ export class FilmsService {
     });
     if (!film) throw new NotFoundException('Film not found');
     return film.id;
+  }
+
+  private exactTitleWhere(term: string): Prisma.FilmWhereInput[] {
+    return [
+      { nameRu: { equals: term, mode: 'insensitive' } },
+      { nameEn: { equals: term, mode: 'insensitive' } },
+      { nameOriginal: { equals: term, mode: 'insensitive' } },
+    ];
   }
 
   private refWhere(ref: string): Prisma.FilmWhereInput | null {

@@ -7,10 +7,10 @@ export const FILM_SORTS = ['createdAt', 'year', 'ratingKinopoisk', 'nameRu', 'la
 export type FilmSort = (typeof FILM_SORTS)[number];
 
 export class ListFilmsQueryDto extends PaginationQueryDto {
-  @ApiPropertyOptional({ description: 'Поиск по названиям, kinopoiskId, imdbId' })
+  @ApiPropertyOptional({ description: 'Поиск по названиям, kinopoiskId, imdbId или ссылке на Кинопоиск' })
   @IsOptional()
   @IsString()
-  @MaxLength(160)
+  @MaxLength(512)
   q?: string;
 
   @ApiPropertyOptional({ example: 1999 })
@@ -59,5 +59,20 @@ export class AdminListFilmsQueryDto extends ListFilmsQueryDto {
   @IsOptional()
   @IsIn(['kinopoisk', 'manual', 'mixed'])
   source?: 'kinopoisk' | 'manual' | 'mixed';
-}
 
+  @ApiPropertyOptional({
+    description:
+      'true — точное совпадение по названию или IMDb ID (без поиска по подстроке). ' +
+      'Числовой kinopoiskId и ссылка на Кинопоиск всегда ищутся точно по ID',
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' || value === true || value === '1'
+      ? true
+      : value === 'false' || value === false || value === '0'
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  exact?: boolean;
+}

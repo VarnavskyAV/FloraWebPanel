@@ -2,6 +2,7 @@ import { CloudUploadOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } fro
 import { useQuery } from '@tanstack/react-query';
 import {
   Button,
+  Checkbox,
   Input,
   Select,
   Space,
@@ -17,6 +18,7 @@ import type { FilmAdminListItem, FilmSource, Paginated } from '../api/types';
 import { BlockFilmModal, type BlockableFilm } from '../components/BlockFilmModal';
 import { ErrorPanel, FilmCover, PageHead, SourceTag } from '../components/ui';
 import { formatDateTime, formatNumber, formatRating } from '../utils/format';
+import { normalizeKinopoiskSearch } from '../utils/kinopoisk';
 
 const SOURCE_OPTIONS: Array<{ value: FilmSource; label: string }> = [
   { value: 'kinopoisk', label: 'Kinopoisk' },
@@ -33,6 +35,7 @@ export const FilmsPage = () => {
   const navigate = useNavigate();
   const [searchInput, setSearchInput] = useState('');
   const [q, setQ] = useState('');
+  const [exact, setExact] = useState(false);
   const [status, setStatus] = useState<'published' | 'blocked' | undefined>();
   const [source, setSource] = useState<FilmSource | undefined>();
   const [page, setPage] = useState(1);
@@ -40,11 +43,12 @@ export const FilmsPage = () => {
   const [blockTarget, setBlockTarget] = useState<BlockableFilm | null>(null);
 
   const query = useQuery<Paginated<FilmAdminListItem>>({
-    queryKey: ['admin-films', { q, status, source, page, limit }],
+    queryKey: ['admin-films', { q, exact, status, source, page, limit }],
     queryFn: () =>
       api.get<Paginated<FilmAdminListItem>>('/admin/films', {
         params: {
           q: q || undefined,
+          exact: exact || undefined,
           blocked: status === undefined ? undefined : status === 'blocked',
           source,
           page,
@@ -194,15 +198,34 @@ export const FilmsPage = () => {
         <Input.Search
           allowClear
           prefix={<SearchOutlined className="muted" />}
-          placeholder="Название, kinopoiskId или IMDb ID"
+          placeholder="Название, kinopoiskId, IMDb ID или ссылка Кинопоиска"
           value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setSearchInput(value);
+            if (!value.trim()) {
+              setQ('');
+              setPage(1);
+            }
+          }}
           onSearch={(value) => {
-            setQ(value.trim());
+            const normalized = normalizeKinopoiskSearch(value);
+            setSearchInput(normalized);
+            setQ(normalized);
             setPage(1);
           }}
           style={{ maxWidth: 380 }}
         />
+        <Checkbox
+          checked={exact}
+          onChange={(event) => {
+            setExact(event.target.checked);
+            setPage(1);
+          }}
+          title="Искать точное совпадение названия или ID. Ссылка Кинопоиска и числовой ID всегда ищутся по kinopoiskId"
+        >
+          Точное совпадение
+        </Checkbox>
         <Select
           allowClear
           placeholder="Все статусы"
@@ -257,4 +280,3 @@ export const FilmsPage = () => {
     </>
   );
 };
-

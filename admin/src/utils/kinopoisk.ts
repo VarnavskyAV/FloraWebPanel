@@ -113,3 +113,20 @@ export const parseKinopoiskIds = (raw: string): number[] => {
   }
   return Array.from(ids);
 };
+
+/**
+ * Нормализует поисковый запрос в панели:
+ *  - ссылку на страницу Кинопоиска превращает в kinopoiskId (URL отсекается);
+ *  - числовой ID оставляет как есть;
+ *  - обычный текст (название) возвращает без изменений.
+ */
+export const normalizeKinopoiskSearch = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  try {
+    return String(parseKinopoiskId(trimmed));
+  } catch {
+    return trimmed;
+  }
+};

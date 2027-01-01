@@ -28,6 +28,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   App,
   Button,
+  Checkbox,
   Drawer,
   Empty,
   Form,
@@ -54,6 +55,7 @@ import type {
 } from '../api/types';
 import { ErrorPanel, FilmCover, PageHead } from '../components/ui';
 import { formatDateTime, formatNumber } from '../utils/format';
+import { normalizeKinopoiskSearch } from '../utils/kinopoisk';
 
 interface CollectionFormValues {
   title: string;
@@ -219,6 +221,7 @@ const CollectionDrawer = ({
   const queryClient = useQueryClient();
   const [ordered, setOrdered] = useState<CollectionItem[]>([]);
   const [filmSearch, setFilmSearch] = useState('');
+  const [exactFilmSearch, setExactFilmSearch] = useState(false);
   const [selectedFilmId, setSelectedFilmId] = useState<string | undefined>();
 
   const collectionQuery = useQuery<CollectionDetail>({
@@ -228,10 +231,15 @@ const CollectionDrawer = ({
   });
 
   const filmsQuery = useQuery<Paginated<FilmAdminListItem>>({
-    queryKey: ['collection-film-search', filmSearch],
+    queryKey: ['collection-film-search', filmSearch, exactFilmSearch],
     queryFn: () =>
       api.get<Paginated<FilmAdminListItem>>('/admin/films', {
-        params: { q: filmSearch.trim() || undefined, page: 1, limit: 25 },
+        params: {
+          q: filmSearch.trim() || undefined,
+          exact: exactFilmSearch || undefined,
+          page: 1,
+          limit: 25,
+        },
       }),
     enabled: Boolean(collectionId),
   });
@@ -241,6 +249,12 @@ const CollectionDrawer = ({
   useEffect(() => {
     setOrdered(collection?.items ?? []);
   }, [collection]);
+
+  useEffect(() => {
+    setFilmSearch('');
+    setExactFilmSearch(false);
+    setSelectedFilmId(undefined);
+  }, [collectionId]);
 
   const invalidate = async () => {
     await Promise.all([
@@ -268,6 +282,7 @@ const CollectionDrawer = ({
     onSuccess: async () => {
       message.success('Фильм добавлен в подборку');
       setSelectedFilmId(undefined);
+      setFilmSearch('');
       await invalidate();
     },
     onError: (error) => {
@@ -375,15 +390,39 @@ const CollectionDrawer = ({
             filterOption={false}
             value={selectedFilmId}
             loading={filmsQuery.isFetching}
-            placeholder="Поиск по названию или kinopoiskId"
+            placeholder="Название, kinopoiskId или ссылка Кинопоиска"
             options={filmOptions}
-            onSearch={setFilmSearch}
+            onSearch={(value) => setFilmSearch(normalizeKinopoiskSearch(value))}
             onSelect={(value: string) => {
               setSelectedFilmId(value);
               addMutation.mutate(value);
             }}
-            style={{ width: '100%', marginBottom: 18 }}
+            style={{ width: '100%' }}
           />
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              marginTop: 8,
+              marginBottom: 18,
+            }}
+          >
+            <Checkbox
+              checked={exactFilmSearch}
+              onChange={(event) => {
+                setExactFilmSearch(event.target.checked);
+                setSelectedFilmId(undefined);
+              }}
+              title="Искать точное совпадение названия. Ссылка Кинопоиска и числовой ID всегда ищутся по kinopoiskId"
+            >
+              Точное совпадение
+            </Checkbox>
+            <span className="field-hint">
+              Ссылка Кинопоиска распознаётся автоматически — ID извлекается из неё
+            </span>
+          </div>
 
           <div className="tab-section-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span>Фильмы в подборке</span>
