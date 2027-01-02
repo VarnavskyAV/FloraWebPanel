@@ -1,4 +1,9 @@
-import { ReloadOutlined, SearchOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  EditOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  UserOutlined,
+} from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -23,6 +28,8 @@ import { api, errorMessage } from '../api/client';
 import type { ApiRole, Paginated, User, UserStatus } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorPanel, PageHead } from '../components/ui';
+import { UserEditModal } from '../components/user/UserEditModal';
+import { UserResetModal } from '../components/user/UserResetModal';
 import {
   deviceTypeLabels,
   formatDateTime,
@@ -38,7 +45,7 @@ const ROLE_OPTIONS: Array<{ value: ApiRole; label: string }> = [
 ];
 
 export const UsersPage = () => {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, refreshUser } = useAuth();
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const isAdmin = currentUser?.role === 'admin';
@@ -50,6 +57,8 @@ export const UsersPage = () => {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [blockTarget, setBlockTarget] = useState<User | null>(null);
   const [blockReason, setBlockReason] = useState('');
 
@@ -68,13 +77,22 @@ export const UsersPage = () => {
     enabled: isAdmin && Boolean(detailId),
   });
 
+  const editQuery = useQuery<User>({
+    queryKey: ['user-detail', editId],
+    queryFn: () => api.get<User>(`/admin/users/${editId}`),
+    enabled: isAdmin && Boolean(editId),
+  });
+
   const roleMutation = useMutation({
     mutationFn: ({ id, role: nextRole }: { id: string; role: ApiRole }) =>
       api.patch<User>(`/admin/users/${id}/role`, { role: nextRole }),
-    onSuccess: (_, variables) => {
+    onSuccess: async (_, variables) => {
       message.success(`Роль пользователя изменена на «${roleLabel[variables.role]}»`);
       void queryClient.invalidateQueries({ queryKey: ['users'] });
       void queryClient.invalidateQueries({ queryKey: ['user-detail', variables.id] });
+      if (variables.id === currentUser?.id) {
+        await refreshUser().catch(() => undefined);
+      }
     },
     onError: (error) => message.error(errorMessage(error, 'Не удалось изменить роль')),
   });
@@ -171,12 +189,20 @@ export const UsersPage = () => {
     {
       title: 'Активность',
       key: 'counts',
-      width: 180,
+      width: 220,
       render: (_, record) =>
         record.counts ? (
-          <span className="muted" style={{ fontSize: 12 }}>
-            событий {formatNumber(record.counts.activityEvents)} · избранное {formatNumber(record.counts.favorites)}
-          </span>
+          <div className="muted" style={{ fontSize: 12 }}>
+            событий {formatNumber(record.counts.activityEvents)} · избранное{' '}
+            {formatNumber(record.counts.favorites)}
+            {record.activityAdjusted && (
+              <Tooltip title="Счётчики скорректированы администратором вручную">
+                <Tag color="gold" style={{ marginInlineStart: 6 }}>
+                  изм.
+                </Tag>
+              </Tooltip>
+            )}
+          </div>
         ) : (
           '—'
         ),
@@ -191,12 +217,19 @@ export const UsersPage = () => {
     {
       title: 'Действия',
       key: 'actions',
-      width: 190,
+      width: 300,
       fixed: 'right',
       render: (_, record) => {
         const self = record.id === currentUser?.id;
         return (
-          <Space size={4}>
+          <Space size={4} wrap>
+            <Button
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => setEditId(record.id)}
+            >
+              Изменить
+            </Button>
             <Button size="small" onClick={() => setDetailId(record.id)}>
               Карточка
             </Button>
@@ -236,7 +269,7 @@ export const UsersPage = () => {
       <PageHead
         kicker="Аудитория"
         title="Пользователи"
-        description="Список аккаунтов, роли и блокировка. Данные activityEvents и watchHistory здесь намеренно не показываются — только агрегированные счётчики."
+        description="Список аккаунтов, редактирование профиля и активности, сброс данных, роли и блокировка. Сырые события и история просмотров здесь намеренно не показываются — только агрегированные счётчики."
         actions={
           <Button
             icon={<ReloadOutlined />}
@@ -295,7 +328,7 @@ export const UsersPage = () => {
         columns={columns}
         dataSource={usersQuery.data?.items ?? []}
         loading={usersQuery.isLoading}
-        scroll={{ x: 1180 }}
+        scroll={{ x: 1360 }}
         pagination={{
           current: page,
           pageSize: limit,
@@ -344,6 +377,34 @@ export const UsersPage = () => {
               </div>
             </div>
 
+            <Space wrap style={{ marginBottom: 18 }}>
+              <Button
+                type="primary"
+                ghost
+                icon={<EditOutlined />}
+                onClick={() => setEditId(detail.id)}
+              >
+                Редактировать
+              </Button>
+              <Tooltip
+                title={
+                  detail.id === currentUser?.id
+                    ? 'Нельзя очистить данные собственной учётной записи'
+                    : undefined
+                }
+              >
+                <span>
+                  <Button
+                    danger
+                    disabled={detail.id === currentUser?.id}
+                    onClick={() => setResetTarget(detail)}
+                  >
+                    Очистить данные
+                  </Button>
+                </span>
+              </Tooltip>
+            </Space>
+
             {detail.status === 'blocked' && detail.blockReason && (
               <Alert
                 type="error"
@@ -370,6 +431,14 @@ export const UsersPage = () => {
               <div className="meta-tile">
                 <div className="meta-tile-label">Последний вход</div>
                 <div className="meta-tile-value">{formatDateTime(detail.lastLoginAt)}</div>
+              </div>
+              <div className="meta-tile">
+                <div className="meta-tile-label">Создан в профиле клиента</div>
+                <div className="meta-tile-value">{formatDateTime(detail.profileCreatedAt)}</div>
+              </div>
+              <div className="meta-tile">
+                <div className="meta-tile-label">Последний вход в профиле</div>
+                <div className="meta-tile-value">{formatDateTime(detail.profileLastLoginAt)}</div>
               </div>
             </div>
 
@@ -398,6 +467,15 @@ export const UsersPage = () => {
                 </>
               )}
             </div>
+            {detail.activityAdjusted && detail.baseCounts && (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginTop: 12 }}
+                message="Счётчики скорректированы вручную"
+                description={`Фактически в БД: события ${formatNumber(detail.baseCounts.activityEvents)}, сессии ${formatNumber(detail.baseCounts.sessions)}, избранное ${formatNumber(detail.baseCounts.favorites)}, история ${formatNumber(detail.baseCounts.watchHistory)}, resume ${formatNumber(detail.baseCounts.resumePoints)}. Аналитика использует фактические события.`}
+              />
+            )}
 
             <div className="tab-section-title">Устройства</div>
             <Table
@@ -414,7 +492,8 @@ export const UsersPage = () => {
             />
             <div className="field-hint" style={{ marginTop: 12 }}>
               Сырые события, история просмотров и поисковые запросы не раскрываются в админке: это персональные данные.
-              Пользователь может выгрузить или удалить их самостоятельно через /api/v1/profile.
+              Администратор может скорректировать отображаемые счётчики и очистить данные пользователя; пользователь
+              по-прежнему может выгрузить или удалить их самостоятельно через /api/v1/profile.
             </div>
           </>
         ) : null}
@@ -450,6 +529,24 @@ export const UsersPage = () => {
           onChange={(event) => setBlockReason(event.target.value)}
         />
       </Modal>
+
+      <UserEditModal
+        open={Boolean(editId)}
+        user={editQuery.data ?? null}
+        loading={editQuery.isLoading}
+        error={editQuery.error}
+        onRetry={() => void editQuery.refetch()}
+        onClose={() => setEditId(null)}
+        onRequestReset={(target) => {
+          setEditId(null);
+          setResetTarget(target);
+        }}
+      />
+
+      <UserResetModal
+        target={resetTarget}
+        onClose={() => setResetTarget(null)}
+      />
     </>
   );
 };

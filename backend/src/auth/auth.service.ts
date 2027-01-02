@@ -33,6 +33,8 @@ export interface AccessTokenPayload {
   sub: string;
   typ: 'access';
   role: ApiRole;
+  /** Версия сессий пользователя; несовпадение означает принудительный выход. */
+  sv: number;
   iat?: number;
   exp?: number;
 }
@@ -180,7 +182,12 @@ export class AuthService {
       throw new UnauthorizedException('Invalid access token');
     }
     const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
-    if (!user || user.status !== UserStatus.ACTIVE) {
+    // Токены, выданные до появления версии сессий, считаем нулевой версией.
+    if (
+      !user ||
+      user.status !== UserStatus.ACTIVE ||
+      (payload.sv ?? 0) !== user.sessionVersion
+    ) {
       throw new UnauthorizedException('Invalid access token');
     }
     return toApiUser(user);
@@ -191,7 +198,7 @@ export class AuthService {
    * familyId позволяет связать несколько устройств/сессий в одну цепочку ротации.
    */
   async issueTokens(
-    user: Pick<User, 'id' | 'role'>,
+    user: Pick<User, 'id' | 'role' | 'sessionVersion'>,
     familyId: string | undefined,
     meta: RequestMeta,
     db: Pick<Prisma.TransactionClient, 'refreshToken'> = this.prisma,
@@ -223,9 +230,16 @@ export class AuthService {
     return { ...tokens, user: toApiUser(user) };
   }
 
-  private async signAccessToken(user: Pick<User, 'id' | 'role'>): Promise<string> {
+  private async signAccessToken(
+    user: Pick<User, 'id' | 'role' | 'sessionVersion'>,
+  ): Promise<string> {
     return this.jwt.signAsync(
-      { sub: user.id, role: roleToApi(user.role), typ: 'access' satisfies 'access' },
+      {
+        sub: user.id,
+        role: roleToApi(user.role),
+        typ: 'access' satisfies 'access',
+        sv: user.sessionVersion,
+      },
       {
         secret: this.config.getOrThrow<string>('jwt.accessSecret'),
         expiresIn: this.accessTtl(),

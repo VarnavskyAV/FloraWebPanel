@@ -15,6 +15,7 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -83,9 +84,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const data = await api.get<{ user: AuthUser }>('/auth/me');
+    if (STAFF_ROLES.has(data.user.role)) {
+      setUser(data.user);
+    } else {
+      tokenStore.clear();
+      setUser(null);
+    }
+  }, []);
+
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, login, logout }),
-    [user, loading, login, logout],
+    () => ({ user, loading, login, logout, refreshUser }),
+    [user, loading, login, logout, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -96,4 +107,3 @@ export const useAuth = (): AuthContextValue => {
   if (!context) throw new Error('useAuth must be used inside AuthProvider');
   return context;
 };
-

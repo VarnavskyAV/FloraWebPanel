@@ -56,6 +56,14 @@ export interface LinkCode {
   createdAt: string;
 }
 
+export interface ActivityCounts {
+  activityEvents: number;
+  sessions: number;
+  favorites: number;
+  watchHistory: number;
+  resumePoints: number;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -65,6 +73,8 @@ export interface User {
   status: UserStatus;
   blockReason: string | null;
   profileId: string | null;
+  profileCreatedAt?: string | null;
+  profileLastLoginAt?: string | null;
   createdAt: string;
   lastLoginAt: string | null;
   updatedAt: string;
@@ -76,12 +86,37 @@ export interface User {
     lastSeenAt: string;
     createdAt: string;
   }>;
-  counts?: {
+  /** Отображаемые счётчики с учётом ручной корректировки администратором. */
+  counts?: ActivityCounts;
+  /** Фактическое количество записей в БД (без корректировки). */
+  baseCounts?: ActivityCounts;
+  activityAdjusted?: boolean;
+}
+
+export interface UpdateUserPayload {
+  nickname?: string;
+  email?: string;
+  avatarUri?: string | null;
+  profileId?: string | null;
+  lastLoginAt?: string | null;
+  profileLastLoginAt?: string | null;
+  profileCreatedAt?: string | null;
+  counts?: Partial<ActivityCounts>;
+}
+
+export interface ResetUserResult {
+  user: User;
+  cleared: {
+    linkCodes: number;
     activityEvents: number;
     sessions: number;
     favorites: number;
     watchHistory: number;
     resumePoints: number;
+    refreshTokens: number;
+    settings: number;
+    appearance: number;
+    devices: number;
   };
 }
 

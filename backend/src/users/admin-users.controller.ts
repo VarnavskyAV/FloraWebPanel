@@ -2,19 +2,23 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
+  Post,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { AuditService } from '../audit/audit.service';
 import { CurrentUser, AuthUser } from '../common/auth-user.decorator';
 import { Roles } from '../common/roles.decorator';
 import { RolesGuard } from '../common/roles.guard';
 import { ListUsersQueryDto } from './dto/list-users.query.dto';
+import { ResetUserDto } from './dto/reset-user.dto';
+import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
 import { UpdateUserRoleDto } from './dto/update-user-role.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 import { UsersService } from './users.service';
@@ -39,6 +43,35 @@ export class AdminUsersController {
     return this.users.findOne(id);
   }
 
+  @Patch(':id')
+  @ApiOperation({
+    summary:
+      'Редактировать учётную запись, даты активности и отображаемые счётчики (без изменения роли/статуса)',
+  })
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateAdminUserDto,
+    @CurrentUser() actor: AuthUser,
+    @Req() req: { ip?: string },
+  ) {
+    return this.users.update(id, dto, actor, req.ip);
+  }
+
+  @Post(':id/reset')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Очистить данные пользователя в ноль, сохранив аккаунт: активность, историю, избранное, сессии, устройства, коды и токены',
+  })
+  reset(
+    @Param('id') id: string,
+    @Body() dto: ResetUserDto,
+    @CurrentUser() actor: AuthUser,
+    @Req() req: { ip?: string },
+  ) {
+    return this.users.reset(id, dto, actor, req.ip);
+  }
+
   @Patch(':id/role')
   @ApiOperation({ summary: 'Сменить роль пользователя (защита последнего администратора)' })
   updateRole(
@@ -61,4 +94,3 @@ export class AdminUsersController {
     return this.users.updateStatus(id, dto, actor, req.ip);
   }
 }
-

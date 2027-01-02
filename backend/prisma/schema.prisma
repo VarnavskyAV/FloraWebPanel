@@ -79,6 +79,10 @@ model User {
   updatePreferences Json?      @map("update_preferences")
   /// Полный последний импортированный профиль — чтобы не терять неизвестные поля.
   floraProfileRaw   Json?      @map("flora_profile_raw")
+  /// Admin-only поправки к отображаемым счётчикам активности (JSON: ключи счётчиков → целые числа).
+  adminActivityOffsets Json?   @map("admin_activity_offsets")
+  /// Увеличивается при принудительном завершении всех сессий (например, при очистке данных).
+  sessionVersion    Int        @default(0) @map("session_version")
   lastLoginAt       DateTime?  @map("last_login_at") @db.Timestamptz(3)
   createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
